@@ -6,6 +6,7 @@ import { AuthButton, authColors } from '@/features/auth/auth-ui';
 import { useAuth } from '@/features/auth/auth-context';
 import { SETUP_PROGRESS, SetupNote, SetupScreen } from '@/features/auth/setup-kit';
 import { FamilyContactsFields, problemsOf, rowsFrom, type ContactRow } from '@/features/family/family-contacts-form';
+import { askSmsPermission } from '@/features/family/family-alert';
 import { saveFamilyContacts } from '@/features/family/family-service';
 import { contactsToSave } from '@/features/family/phone';
 import { Brand } from '@/constants/theme';
@@ -34,6 +35,8 @@ export default function FamilySetupScreen() {
     setSaving(true); setFailed(false);
     try {
       await saveFamilyContacts(uid, contacts);
+      // Android asks once now ("Allow Diabeatis360 to send SMS?"), so an emergency never waits on a permission question.
+      await askSmsPermission();
       next();
     } catch {
       setFailed(true);

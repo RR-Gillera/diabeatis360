@@ -5,6 +5,7 @@ import { Brand } from '@/constants/theme';
 import { AuthButton } from '@/features/auth/auth-ui';
 import { useAuth } from '@/features/auth/auth-context';
 import { FamilyContactsFields, problemsOf, rowsFrom, type ContactRow } from '@/features/family/family-contacts-form';
+import { askSmsPermission } from '@/features/family/family-alert';
 import { saveFamilyContacts, subscribeToFamilyContacts } from '@/features/family/family-service';
 import { contactsToSave } from '@/features/family/phone';
 import { ProfileTop, profileColors } from '@/features/profile/profile-ui';
@@ -40,7 +41,10 @@ export default function FamilyContactsScreen() {
     if (problemsOf(rows).some(Boolean)) { setShowProblems(true); return; }
     setSaving(true); setSaved(false); setFailed(false);
     try {
-      await saveFamilyContacts(uid, contactsToSave(rows));
+      const contacts = contactsToSave(rows);
+      await saveFamilyContacts(uid, contacts);
+      // Android asks once ("Allow Diabeatis360 to send SMS?"), so an emergency never waits on a permission question.
+      if (contacts.length) await askSmsPermission();
       setSaved(true);
     } catch {
       setFailed(true);

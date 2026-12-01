@@ -971,8 +971,9 @@ service cloud.firestore {
 
     // ------------------------------------------------------------------ family alerts (D45)
 
-    // Up to two family members the server texts when the patient logs a critical reading. Private: only the patient.
-    // (The server reads it with its own access.) Kept off Users on purpose, because a booked doctor can read Users.
+    // Up to two family members the patient's OWN PHONE texts when they log a critical reading (D45, amended 2026-12-02:
+    // sent from the patient's SIM, no server). Private: only the patient. Kept off Users on purpose, because a booked
+    // doctor can read Users.
     match /Emergency_Contacts/{uid} {
       // A name, an optional relationship, and a Philippine mobile number in +639XXXXXXXXX form.
       function validContact(contact) {
@@ -993,14 +994,6 @@ service cloud.firestore {
       }
       allow read, delete: if isUser(uid);
       allow create, update: if isUser(uid) && validContacts(request.resource.data);
-    }
-
-    // The outcome of each family alert, one per reading (D45). Written only by the server. The patient reads their own
-    // (the result screen shows "We texted your family"); reading one that does not exist yet is allowed so the screen
-    // can wait for it. It holds no phone number and no message.
-    match /Family_Alerts/{logId} {
-      allow read: if signedIn() && (resource == null || resource.data.patient_id == request.auth.uid);
-      allow write: if false;
     }
 
     match /Food_Database/{foodId} {

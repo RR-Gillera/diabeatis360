@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- Sending the family alert text from the patient's own SIM (DECISIONS.md D45, amended 2026-12-02). Android also
+       asks the person at run time; the app asks when family contacts are saved. -->
+  <uses-permission android:name="android.permission.SEND_SMS" />
+</manifest>

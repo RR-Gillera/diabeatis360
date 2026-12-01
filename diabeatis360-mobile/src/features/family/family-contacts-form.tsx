@@ -49,6 +49,10 @@ export function FamilyContactsFields({ rows, onChange, showProblems }: { rows: C
         <SymbolView name={{ ios: 'lock.fill', android: 'lock', web: 'lock' }} size={14} tintColor={Brand.colors.primary} />
         <Text style={styles.noteText}>{t('family.private')}</Text>
       </View>
+      <View style={styles.note}>
+        <SymbolView name={{ ios: 'message.fill', android: 'sms', web: 'sms' }} size={14} tintColor={Brand.colors.primary} />
+        <Text style={styles.noteText}>{t('family.smsNote')}</Text>
+      </View>
       {rows.map((row, index) => {
         const problem = showProblems ? problems[index] : null;
         return (

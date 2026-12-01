@@ -1,9 +1,9 @@
-import { addDoc, collection, doc, getDoc, getDocs, onSnapshot, query, serverTimestamp, Timestamp, where, writeBatch } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, onSnapshot, query, serverTimestamp, setDoc, Timestamp, where, writeBatch } from 'firebase/firestore';
 
 import { db } from '@/firebase';
 import { checkReading, interpretGlucose, isFutureReading } from '@/constants/glucose';
 import { INTERPRETATIONS, type Interpretation } from '@/constants/enums';
-import { requestFamilyAlert } from '@/features/family/family-service';
+import { alertFamily } from '@/features/family/family-alert';
 import { createNotification, glucoseAlert } from '@/features/notifications/notification-service';
 import { saveWithServerTimeFallback } from '@/lib/server-time-retry';
 
@@ -57,18 +57,24 @@ export async function addGlucoseLog(patientId: string, readingMgdl: number, cont
     interpretation: interpretGlucose(readingMgdl, context, diabetesType),
     created_at: serverTimestamp(),
   };
+  // The reading's id is chosen now, so the family alert below can be tied to it before the save finishes.
+  const reference = doc(collection(db, 'Glucose_Logs'));
+
+  // A critical reading also texts the patient's family contacts from this phone (D45, amended 2026-12-02). Started
+  // BEFORE the save and never awaited: offline, Firestore finishes the save only when the connection returns, but a text
+  // needs only a mobile signal, so the family is told at once. The result screen and its Call 911 never wait for it.
+  if (record.interpretation === 'critical') {
+    void alertFamily({ uid: patientId, logId: reference.id, readingMgdl, loggedAt, language });
+  }
+
   // If the rules refuse the phone's time (its clock runs more than 5 minutes fast), the reading is saved again with the
   // server's time, so a wrong phone clock never costs the patient a reading, its result screen or its alerts.
-  const reference = await saveWithServerTimeFallback(
-    (data) => addDoc(collection(db, 'Glucose_Logs'), data),
+  await saveWithServerTimeFallback(
+    (data) => setDoc(reference, data),
     record,
     'logged_at',
     serverTimestamp(),
   );
-
-  // A critical reading also texts the patient's family contacts (D45). Started first and never awaited: the result
-  // screen and its Call 911 must not wait for a text message. The server re-checks the reading and decides.
-  if (record.interpretation === 'critical') void requestFamilyAlert(reference.id);
 
   // A reading outside the target range raises a real notification, so the
   // patient still gets told to see a doctor even if they leave the result
