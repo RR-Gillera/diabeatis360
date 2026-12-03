@@ -5,9 +5,10 @@ import { SymbolView } from 'expo-symbols';
 
 import { Brand } from '@/constants/theme';
 import { useAuth } from '@/features/auth/auth-context';
-import { filterLabel, NOTIFICATION_FILTERS, matchesFilter, notificationTitle, shortTime, type NotificationFilter } from '@/features/notifications/notification-display';
+import { AnnouncementModal, type AnnouncementToRead } from '@/features/notifications/announcement-modal';
+import { announcementPreview, filterLabel, NOTIFICATION_FILTERS, matchesFilter, notificationTitle, shortTime, type NotificationFilter } from '@/features/notifications/notification-display';
 import { markAllNotificationsRead, markNotificationRead, subscribeToNotifications, type NotificationEntry, type NotificationType } from '@/features/notifications/notification-service';
-import { BottomNav, homeColors } from '@/features/home/home-ui';
+import { homeColors } from '@/features/home/home-ui';
 import { useSafeBack } from '@/hooks/use-safe-back';
 import { useT } from '@/i18n/language-context';
 
@@ -21,6 +22,8 @@ const kindStyle = {
   guardian_verification: { color: homeColors.green, background: homeColors.greenTint, icon: 'person.badge.shield.checkmark', iconAndroid: 'verified_user' },
   doctor_verification: { color: homeColors.green, background: homeColors.greenTint, icon: 'person.badge.shield.checkmark', iconAndroid: 'verified_user' },
   report_update: { color: '#64748B', background: '#EEF1F5', icon: 'exclamationmark.bubble.fill', iconAndroid: 'report' },
+  // Doctors only (D62); listed so every type has a look, as `satisfies` below requires.
+  wallet_update: { color: '#64748B', background: '#EEF1F5', icon: 'creditcard.fill', iconAndroid: 'account_balance_wallet' },
 } as const satisfies Record<NotificationType, { color: string; background: string; icon: string; iconAndroid: string }>;
 
 
@@ -34,6 +37,8 @@ export default function NotificationsScreen() {
   const [error, setError] = useState('');
   const [loadFailed, setLoadFailed] = useState(false);
   const [marking, setMarking] = useState(false);
+  // The announcement open in the full-text pop-up (null = closed).
+  const [reading, setReading] = useState<AnnouncementToRead | null>(null);
 
   useEffect(() => {
     if (!uid) return;
@@ -50,6 +55,8 @@ export default function NotificationsScreen() {
     else if (entry.type === 'glucose_alert') router.push('/booking/find-doctor');
     else if (entry.type === 'guardian_verification') router.push('/profile');
     else if (entry.type === 'report_update') router.push('/report-problem');
+    // An announcement has no screen of its own, so its full text opens in a pop-up.
+    else if (entry.type === 'announcement') setReading({ message: entry.message, sentAt: entry.sentAt });
   };
 
   const markAll = async () => {
@@ -109,7 +116,8 @@ export default function NotificationsScreen() {
                   </View>
                   <View style={styles.copy}>
                     <Text style={styles.rowTitle}>{notificationTitle(entry.type, language)}</Text>
-                    <Text style={styles.message}>{entry.message}</Text>
+                    {/* A long announcement shows its first 500 characters then "..."; tapping it opens the full text (AnnouncementModal). */}
+                    <Text style={styles.message}>{entry.type === 'announcement' ? announcementPreview(entry.message) : entry.message}</Text>
                   </View>
                   <View style={styles.side}>
                     <Text style={styles.when}>{shortTime(entry.sentAt, new Date(), language)}</Text>
@@ -121,7 +129,7 @@ export default function NotificationsScreen() {
           </View>
         )}
       </ScrollView>
-      <BottomNav active="home" />
+      <AnnouncementModal announcement={reading} onClose={() => setReading(null)} />
     </View>
   );
 }
@@ -138,7 +146,7 @@ const styles = StyleSheet.create({
   tabActive: { backgroundColor: 'rgba(220, 242, 169, 0.9)' },
   tabText: { color: '#64748B', fontFamily: Brand.font.bold, fontSize: 14 },
   tabTextActive: { color: homeColors.green },
-  scroll: { padding: 24, paddingBottom: 140 },
+  scroll: { padding: 24, paddingBottom: 48 },
   error: { color: '#D9364F', fontFamily: Brand.font.regular, fontSize: 13, marginBottom: 12 },
   list: { backgroundColor: homeColors.card, borderRadius: 28, paddingHorizontal: 20, shadowColor: '#000', shadowOffset: { height: 2, width: 0 }, shadowOpacity: 0.06, shadowRadius: 8 },
   row: { alignItems: 'flex-start', flexDirection: 'row', gap: 14, paddingVertical: 16 },

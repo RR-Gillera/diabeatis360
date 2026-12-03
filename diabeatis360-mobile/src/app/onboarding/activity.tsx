@@ -6,6 +6,7 @@ import { saveOnboardingValue } from '@/features/auth/onboarding';
 import { useAuth } from '@/features/auth/auth-context';
 import { ACTIVITY_LEVELS } from '@/features/auth/health-profile';
 import { SETUP_PROGRESS, SetupNeedAnswer, SetupOption, SetupScreen } from '@/features/auth/setup-kit';
+import { useIsChildAccount } from '@/features/auth/use-child-account';
 import { useT } from '@/i18n/language-context';
 
 // Figma "Profile Setup Step 8" (What is your activity level?). The subtitle says what the answer is used for
@@ -16,6 +17,7 @@ export default function ActivityScreen() {
   const router = useRouter();
   const { email, uid } = useAuth();
   const { t } = useT();
+  const isChild = useIsChildAccount(); // a child's account says "the child", not "you" (D16)
   const [activity, setActivity] = useState('');
   const next = async () => {
     if (!activity) return;
@@ -26,8 +28,8 @@ export default function ActivityScreen() {
     <SetupScreen
       section={t('setup.section.activity')}
       percent={SETUP_PROGRESS.activity}
-      title={t('setup.activity.title')}
-      subtitle={t('setup.activity.subtitle')}
+      title={t(isChild ? 'setup.activity.titleChild' : 'setup.activity.title')}
+      subtitle={t(isChild ? 'setup.activity.subtitleChild' : 'setup.activity.subtitle')}
       onBack={() => router.back()}
       footer={<>
         {!activity ? <SetupNeedAnswer>{t('setup.chooseOne')}</SetupNeedAnswer> : null}

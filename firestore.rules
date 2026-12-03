@@ -407,6 +407,13 @@ service cloud.firestore {
     match /Guardian_Verifications/{childUid} {
       // Visible only to the child's own account (the guardian has no separate login) and to admins who review it.
       allow read: if isUser(childUid) || isAdmin();
+      // The guardian's ID photo (Guardian_Id_Photos, D61) must be saved in the SAME write as the submission: the app
+      // sends both in one batch, so an admin never reviews a verification without its photo, and a resubmission always
+      // brings a new photo. (getAfter sees the batch's result; the photo's updated_at is this write's server time.)
+      function newIdPhotoInThisWrite() {
+        return existsAfter(/databases/$(database)/documents/Guardian_Id_Photos/$(childUid))
+          && getAfter(/databases/$(database)/documents/Guardian_Id_Photos/$(childUid)).data.updated_at == request.time;
+      }
       // First submission: the child's own account creates it, always starting pending, with the guardian's
       // name, relationship and ID photo filled in.
       allow create: if isUser(childUid)
@@ -414,7 +421,7 @@ service cloud.firestore {
         && request.resource.data.verification_status == 'pending'
         && request.resource.data.guardian_full_name is string && request.resource.data.guardian_full_name.size() > 0
         && request.resource.data.relationship_to_minor in ['parent', 'legal_guardian', 'other']
-        && request.resource.data.guardian_id_photo_url is string && request.resource.data.guardian_id_photo_url.size() > 0;
+        && newIdPhotoInThisWrite();
       allow update: if
         // Resubmitting after a rejection: a fresh guardian name/relationship/photo, back to pending, nothing else.
         (isUser(childUid)
@@ -423,10 +430,32 @@ service cloud.firestore {
           && request.resource.data.verification_status == 'pending'
           && request.resource.data.relationship_to_minor in ['parent', 'legal_guardian', 'other']
           && request.resource.data.guardian_full_name is string && request.resource.data.guardian_full_name.size() > 0
-          && request.resource.data.guardian_id_photo_url is string && request.resource.data.guardian_id_photo_url.size() > 0
-          && changedKeys().hasOnly(['guardian_full_name', 'relationship_to_minor', 'guardian_id_photo_url', 'verification_status', 'submitted_at', 'rejection_reason']))
+          && newIdPhotoInThisWrite()
+          && changedKeys().hasOnly(['guardian_full_name', 'relationship_to_minor', 'verification_status', 'submitted_at', 'rejection_reason']))
         // Only an admin approves or rejects, and only by changing the review fields.
         || (isAdmin() && changedKeys().hasOnly(['verification_status', 'reviewed_by', 'reviewed_at', 'rejection_reason']));
+      allow delete: if false;
+    }
+
+    // The guardian's ID photo for a child's account (DECISIONS.md D61). One JPEG saved as text, like Profile_Photos (D54),
+    // because Firebase Storage needs the Blaze plan (D18). The document id IS the child's own Auth UID. Kept apart from
+    // Guardian_Verifications so the admin's list does not download every ID photo.
+    match /Guardian_Id_Photos/{childUid} {
+      // The same people who may read the verification: the child's own account (run by the guardian) and admins.
+      // Never a doctor: the booked doctor sees the guardian's name on Users (D52), never the ID.
+      allow read: if isUser(childUid) || isAdmin();
+      // Only the child's own account saves it: exactly these two fields, a JPEG "data:" address of at most 400,000
+      // characters (photo-rules.ts ID_PHOTO_MAX_LENGTH), stamped with the server's clock. And only while there is nothing
+      // under review: before the first submission, or after a rejection (get() reads the document as it was BEFORE this
+      // write). So a pending or approved account cannot swap the ID the admin looked at.
+      allow create, update: if isUser(childUid)
+        && request.resource.data.keys().hasOnly(['photo', 'updated_at'])
+        && request.resource.data.photo is string
+        && request.resource.data.photo.size() <= 400000
+        && request.resource.data.photo.matches('data:image/jpeg;base64,[A-Za-z0-9+/=]+')
+        && request.resource.data.updated_at == request.time
+        && (!exists(/databases/$(database)/documents/Guardian_Verifications/$(childUid))
+            || get(/databases/$(database)/documents/Guardian_Verifications/$(childUid)).data.verification_status == 'rejected');
       allow delete: if false;
     }
 
@@ -768,13 +797,14 @@ service cloud.firestore {
       allow read: if isAdmin();
       allow create: if isAdmin()
                     && request.resource.data.title is string && request.resource.data.title.size() <= 200
-                    && request.resource.data.message is string && request.resource.data.message.size() <= 1000
+                    // 10,000 = MESSAGE_MAX in the admin panel's services/announcements.js (no practical limit on admins).
+                    && request.resource.data.message is string && request.resource.data.message.size() <= 10000
                     && request.resource.data.audience in ['all', 'patient', 'doctor']
                     && request.resource.data.status in ['draft', 'published']
                     && request.resource.data.created_by == request.auth.uid;
       allow update: if isAdmin()
                     && (!('title' in request.resource.data) || (request.resource.data.title is string && request.resource.data.title.size() <= 200))
-                    && (!('message' in request.resource.data) || (request.resource.data.message is string && request.resource.data.message.size() <= 1000))
+                    && (!('message' in request.resource.data) || (request.resource.data.message is string && request.resource.data.message.size() <= 10000))
                     && (!('audience' in request.resource.data) || request.resource.data.audience in ['all', 'patient', 'doctor'])
                     && (!('status' in request.resource.data) || request.resource.data.status in ['draft', 'published']);
       allow delete: if isAdmin();

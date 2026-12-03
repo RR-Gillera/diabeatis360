@@ -45,10 +45,31 @@ async function requireDoctor(db, uid) {
   if (!provider.exists) throw new HttpsError('permission-denied', 'Only doctors have a wallet.')
 }
 
-// Writes the new balance and keeps the Providers flag in step, inside the caller's transaction.
-function writeBalance(tx, db, providerId, balance) {
+// What the doctor is told when the wallet crosses ₱0 (D62). The app shows its own words for these, in the doctor's
+// language (mobile i18n doctor.notif.wallet*); this English copy is what an admin or a test sees in Firestore.
+const WALLET_HIDDEN_MESSAGE = 'Your wallet went below ₱0 after the platform fee on an on-site consultation, so you are hidden from Find a Doctor. Top up to at least ₱0 to appear again.'
+const WALLET_VISIBLE_MESSAGE = 'Your wallet is back to ₱0 or more. Patients can find and book you again.'
+
+// Writes the new balance and keeps the Providers flag in step, inside the caller's transaction. `before` is the balance
+// read at the start of the same transaction. When the balance crosses ₱0, the doctor gets an Inbox notice in the same
+// write (D62): below ₱0 they disappear from Find a Doctor, and they should not find out only when bookings stop.
+// Only a crossing notifies, so a second on-site consultation while already below ₱0 does not repeat the notice.
+function writeBalance(tx, db, providerId, before, balance) {
   tx.set(db.doc(`Wallets/${providerId}`), { balance, updated_at: FieldValue.serverTimestamp() }, { merge: true })
   tx.set(db.doc(`Providers/${providerId}`), { wallet_blocked: balance < 0 }, { merge: true })
+  const nowHidden = before >= 0 && balance < 0
+  const nowVisible = before < 0 && balance >= 0
+  if (!nowHidden && !nowVisible) return
+  tx.set(db.collection('Notifications').doc(), {
+    user_id: providerId,
+    notification_type: 'wallet_update',
+    message: nowHidden ? WALLET_HIDDEN_MESSAGE : WALLET_VISIBLE_MESSAGE,
+    severity: nowHidden ? 'warning' : 'info', // the app picks its words by this
+    is_read: false,
+    related_id: '',
+    scheduled_time: FieldValue.serverTimestamp(),
+    sent_at: FieldValue.serverTimestamp(),
+  })
 }
 
 /** Settles one completed booking. Returns true if it was settled now, false if it was not ready or already settled. */
@@ -63,7 +84,8 @@ async function settleOne(db, bookingId) {
     const providerId = booking.provider_id
     const walletRef = db.doc(`Wallets/${providerId}`)
     const walletSnap = await tx.get(walletRef)
-    let balance = pesos(walletSnap.exists ? walletSnap.data().balance || 0 : 0)
+    const before = pesos(walletSnap.exists ? walletSnap.data().balance || 0 : 0)
+    let balance = before
 
     const fee = pesos(booking.fee || 0)
     const commission = pesos(booking.platform_commission || 0)
@@ -83,7 +105,7 @@ async function settleOne(db, bookingId) {
     }
     balance = pesos(balance - commission)
     tx.set(commissionRef, { ...row('commission', -commission), balance_after: balance })
-    writeBalance(tx, db, providerId, balance)
+    writeBalance(tx, db, providerId, before, balance)
     return true
   })
 }
@@ -148,7 +170,7 @@ async function moveMoney({ db, uid, type, amount, method }) {
       balance_after: balance,
       created_at: FieldValue.serverTimestamp(),
     })
-    writeBalance(tx, db, uid, balance)
+    writeBalance(tx, db, uid, current, balance)
     return { balance }
   })
 }

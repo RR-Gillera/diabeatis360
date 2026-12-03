@@ -100,9 +100,9 @@ const without = (data, key) => Object.fromEntries(Object.entries(data).filter(([
     // pMinorRejected each start with one already reviewed.
     await setDoc(doc(db, 'Users/pMinorPending'), { full_name: 'Minor Pending', role: 'patient', is_active: true, account_type: 'minor' });
     await setDoc(doc(db, 'Users/pMinorApproved'), { full_name: 'Minor Approved', role: 'patient', is_active: true, account_type: 'minor' });
-    await setDoc(doc(db, 'Guardian_Verifications/pMinorApproved'), { user_id: 'pMinorApproved', guardian_full_name: 'Maria Guardian', relationship_to_minor: 'parent', guardian_id_photo_url: 'https://x/id.jpg', verification_status: 'approved', reviewed_by: 'a1' });
+    await setDoc(doc(db, 'Guardian_Verifications/pMinorApproved'), { user_id: 'pMinorApproved', guardian_full_name: 'Maria Guardian', relationship_to_minor: 'parent', verification_status: 'approved', reviewed_by: 'a1' });
     await setDoc(doc(db, 'Users/pMinorRejected'), { full_name: 'Minor Rejected', role: 'patient', is_active: true, account_type: 'minor' });
-    await setDoc(doc(db, 'Guardian_Verifications/pMinorRejected'), { user_id: 'pMinorRejected', guardian_full_name: 'Old Name', relationship_to_minor: 'parent', guardian_id_photo_url: 'https://x/old.jpg', verification_status: 'rejected', rejection_reason: 'Blurry photo' });
+    await setDoc(doc(db, 'Guardian_Verifications/pMinorRejected'), { user_id: 'pMinorRejected', guardian_full_name: 'Old Name', relationship_to_minor: 'parent', verification_status: 'rejected', rejection_reason: 'Blurry photo' });
     await setDoc(doc(db, 'Glucose_Logs/g1'), { patient_id: 'p1', reading_mgdl: 110, context: 'before_meal' });
     // D25: a profile saved by an older app version, with the old condition label and no allergies.
     await setDoc(doc(db, 'Users/pLegacy'), { full_name: 'Legacy', role: 'patient', is_active: true, diabetes_type: 'Pre-Diabetic', allergies: '', dietary_preference: 'No Pork' });
@@ -241,7 +241,9 @@ const without = (data, key) => Object.fromEntries(Object.entries(data).filter(([
   await deny('patient creates an announcement', setDoc(doc(p1, 'Announcements/hack'), newAnnouncement({ created_by: 'p1' })));
   await deny('admin creates an announcement for someone else', setDoc(doc(a1, 'Announcements/ann2'), newAnnouncement({ created_by: 'd1' })));
   await deny('admin creates an announcement with a bad audience', setDoc(doc(a1, 'Announcements/ann3'), newAnnouncement({ audience: 'everyone' })));
-  await allow('admin publishes the draft', updateDoc(doc(a1, 'Announcements/ann1'), { status: 'published' }));
+  await allow('admin saves a long announcement (10,000 characters)', setDoc(doc(a1, 'Announcements/annLong'), newAnnouncement({ message: 'x'.repeat(10000) })));
+  await deny('admin saves an announcement over 10,000 characters', setDoc(doc(a1, 'Announcements/annTooLong'), newAnnouncement({ message: 'x'.repeat(10001) })));
+  await allow('admin publishes the draft',updateDoc(doc(a1, 'Announcements/ann1'), { status: 'published' }));
   await allow('admin reads announcement history', getDoc(doc(a1, 'Announcements/ann1')));
   await deny('patient reads announcement history', getDoc(doc(p1, 'Announcements/ann1')));
   await allow('admin deletes an announcement', require('firebase/firestore').deleteDoc(doc(a1, 'Announcements/ann1')));
@@ -254,12 +256,44 @@ const without = (data, key) => Object.fromEntries(Object.entries(data).filter(([
   await deny('patient updates an Admins doc', updateDoc(doc(p1, 'Admins/a1'), { full_name: 'x' }));
 
   // ---- Guardian_Verifications (DECISIONS.md D16, UT-005): doc id == the child's own uid
-  const newGuardian = (uid, over = {}) => ({ user_id: uid, guardian_full_name: 'Maria Dela Cruz', relationship_to_minor: 'parent', guardian_id_photo_url: 'https://x/id.jpg', verification_status: 'pending', ...over });
-  await allow('a minor submits their own guardian verification', setDoc(doc(pMinorPending, 'Guardian_Verifications/pMinorPending'), newGuardian('pMinorPending')));
-  await deny('a stranger submits a guardian verification for someone else', setDoc(doc(p1, 'Guardian_Verifications/pMinorPending'), newGuardian('pMinorPending')));
-  await deny('a new guardian verification cannot start already approved', setDoc(doc(signedIn('pMinorSneaky').firestore(), 'Guardian_Verifications/pMinorSneaky'), newGuardian('pMinorSneaky', { verification_status: 'approved' })));
-  await deny('guardian verification with an invalid relationship', setDoc(doc(signedIn('pMinorBadRel').firestore(), 'Guardian_Verifications/pMinorBadRel'), newGuardian('pMinorBadRel', { relationship_to_minor: 'uncle' })));
-  await deny('guardian verification with no photo', setDoc(doc(signedIn('pMinorNoPhoto').firestore(), 'Guardian_Verifications/pMinorNoPhoto'), newGuardian('pMinorNoPhoto', { guardian_id_photo_url: '' })));
+  const newGuardian = (uid, over = {}) => ({ user_id: uid, guardian_full_name: 'Maria Dela Cruz', relationship_to_minor: 'parent', verification_status: 'pending', ...over });
+  // D61: the ID photo is saved as text in Guardian_Id_Photos/{childUid}, in the same batch as the verification (the app's write).
+  const idPhoto = (extra = {}) => ({ photo: 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ==', updated_at: serverTimestamp(), ...extra });
+  const submitGuardian = (db, uid, verification, { photo = true } = {}) => {
+    const batch = writeBatch(db);
+    if (photo) batch.set(doc(db, `Guardian_Id_Photos/${uid}`), idPhoto());
+    batch.set(doc(db, `Guardian_Verifications/${uid}`), verification, { merge: true });
+    return batch.commit();
+  };
+  await allow('a minor submits their own guardian verification with the ID photo', submitGuardian(pMinorPending, 'pMinorPending', newGuardian('pMinorPending')));
+  await deny('a stranger submits a guardian verification for someone else', submitGuardian(p1, 'pMinorPending', newGuardian('pMinorPending')));
+  await deny('a new guardian verification cannot start already approved', submitGuardian(signedIn('pMinorSneaky').firestore(), 'pMinorSneaky', newGuardian('pMinorSneaky', { verification_status: 'approved' })));
+  await deny('guardian verification with an invalid relationship', submitGuardian(signedIn('pMinorBadRel').firestore(), 'pMinorBadRel', newGuardian('pMinorBadRel', { relationship_to_minor: 'uncle' })));
+  await deny('D61: guardian verification with no photo in the same write', submitGuardian(signedIn('pMinorNoPhoto').firestore(), 'pMinorNoPhoto', newGuardian('pMinorNoPhoto'), { photo: false }));
+  {
+    // A photo saved earlier on its own is not enough: the verification must bring its photo in the same write.
+    const early = signedIn('pMinorEarly').firestore();
+    await allow('D61: a child account may save its ID photo before submitting', setDoc(doc(early, 'Guardian_Id_Photos/pMinorEarly'), idPhoto()));
+    await deny('D61: ...but the verification must be saved in the same write as a photo', setDoc(doc(early, 'Guardian_Verifications/pMinorEarly'), newGuardian('pMinorEarly')));
+  }
+  // ---- Guardian_Id_Photos (D61): the child's own account and admins only
+  await allow('D61: the child account reads its own ID photo', getDoc(doc(pMinorPending, 'Guardian_Id_Photos/pMinorPending')));
+  await allow('D61: an admin reads the ID photo', getDoc(doc(a1, 'Guardian_Id_Photos/pMinorPending')));
+  await deny('D61: another patient cannot read the ID photo', getDoc(doc(p1, 'Guardian_Id_Photos/pMinorPending')));
+  await deny('D61: a doctor cannot read the ID photo', getDoc(doc(d1, 'Guardian_Id_Photos/pMinorPending')));
+  await deny('D61: signed-out cannot read the ID photo', getDoc(doc(anon, 'Guardian_Id_Photos/pMinorPending')));
+  await deny('D61: a pending account cannot swap the ID photo under review', setDoc(doc(pMinorPending, 'Guardian_Id_Photos/pMinorPending'), idPhoto()));
+  await deny('D61: another patient cannot write a child\'s ID photo', setDoc(doc(p1, 'Guardian_Id_Photos/pMinorFresh'), idPhoto()));
+  {
+    const fresh = signedIn('pMinorFresh').firestore();
+    await deny('D61: no PNG', setDoc(doc(fresh, 'Guardian_Id_Photos/pMinorFresh'), idPhoto({ photo: 'data:image/png;base64,iVBORw0KGgo=' })));
+    await deny('D61: no link to a photo elsewhere', setDoc(doc(fresh, 'Guardian_Id_Photos/pMinorFresh'), idPhoto({ photo: 'https://example.com/id.jpg' })));
+    await deny('D61: an ID photo over 400,000 characters', setDoc(doc(fresh, 'Guardian_Id_Photos/pMinorFresh'), idPhoto({ photo: `data:image/jpeg;base64,${'A'.repeat(400000)}` })));
+    await allow('D61: an ID photo up to 400,000 characters (more than a profile photo)', setDoc(doc(fresh, 'Guardian_Id_Photos/pMinorFresh'), idPhoto({ photo: `data:image/jpeg;base64,${'A'.repeat(300000)}` })));
+    await deny('D61: no extra fields', setDoc(doc(fresh, 'Guardian_Id_Photos/pMinorFresh'), idPhoto({ note: 'x' })));
+    await deny('D61: the time must be the server\'s', setDoc(doc(fresh, 'Guardian_Id_Photos/pMinorFresh'), idPhoto({ updated_at: Timestamp.now() })));
+    await deny('D61: nobody deletes an ID photo', deleteDoc(doc(fresh, 'Guardian_Id_Photos/pMinorFresh')));
+  }
   await allow('the minor reads their own guardian verification', getDoc(doc(pMinorApproved, 'Guardian_Verifications/pMinorApproved')));
   await deny("a stranger reads someone else's guardian verification", getDoc(doc(p1, 'Guardian_Verifications/pMinorApproved')));
   await allow('an admin reads any guardian verification', getDoc(doc(a1, 'Guardian_Verifications/pMinorApproved')));
@@ -267,7 +301,9 @@ const without = (data, key) => Object.fromEntries(Object.entries(data).filter(([
   await allow('an admin approves a guardian verification', updateDoc(doc(a1, 'Guardian_Verifications/pMinorPending'), { verification_status: 'approved', reviewed_by: 'a1', reviewed_at: serverTimestamp() }));
   await deny('an owner cannot re-open an approved verification', updateDoc(doc(pMinorPending, 'Guardian_Verifications/pMinorPending'), { verification_status: 'pending' }));
   await deny('an admin cannot also edit the guardian name while deciding', updateDoc(doc(a1, 'Guardian_Verifications/pMinorRejected'), { verification_status: 'approved', guardian_full_name: 'Changed' }));
-  await allow('the rejected minor resubmits with a new photo', updateDoc(doc(pMinorRejected, 'Guardian_Verifications/pMinorRejected'), { guardian_full_name: 'Maria Dela Cruz', relationship_to_minor: 'parent', guardian_id_photo_url: 'https://x/new-id.jpg', verification_status: 'pending', submitted_at: serverTimestamp() }));
+  const resubmission = { guardian_full_name: 'Maria Dela Cruz', relationship_to_minor: 'parent', verification_status: 'pending', submitted_at: serverTimestamp() };
+  await deny('D61: a resubmission without a new ID photo is refused', submitGuardian(pMinorRejected, 'pMinorRejected', resubmission, { photo: false }));
+  await allow('the rejected minor resubmits with a new photo', submitGuardian(pMinorRejected, 'pMinorRejected', resubmission));
   await deny('delete a guardian verification', require('firebase/firestore').deleteDoc(doc(a1, 'Guardian_Verifications/pMinorApproved')));
 
   // ---- The guardian's name copied onto the child's Users doc for the booked doctor (QA DOC-013 part 2, PAT-011)
@@ -276,6 +312,7 @@ const without = (data, key) => Object.fromEntries(Object.entries(data).filter(([
   await deny('the guardian copy cannot be written before a verification exists', updateDoc(doc(pMinorBatch, 'Users/pMinorBatch'), { guardian_full_name: 'Maria Dela Cruz', guardian_relationship: 'parent' }));
   {
     const batch = writeBatch(pMinorBatch);
+    batch.set(doc(pMinorBatch, 'Guardian_Id_Photos/pMinorBatch'), idPhoto());
     batch.set(doc(pMinorBatch, 'Guardian_Verifications/pMinorBatch'), newGuardian('pMinorBatch'));
     batch.set(doc(pMinorBatch, 'Users/pMinorBatch'), { guardian_full_name: 'Maria Dela Cruz', guardian_relationship: 'parent' }, { merge: true });
     await allow('the verification and its Users copy are saved together (the app\'s batch)', batch.commit());

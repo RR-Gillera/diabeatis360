@@ -1,103 +1,76 @@
+import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { doc, onSnapshot, serverTimestamp, Timestamp, writeBatch } from 'firebase/firestore';
-import { getDownloadURL, list, ref, uploadBytes } from 'firebase/storage';
 
-import { db, storage } from '@/firebase';
+import { db } from '@/firebase';
 import type { GuardianRelationship } from '@/constants/enums';
-import { FEATURE_UNAVAILABLE_TITLE, isStorageMissing } from '@/lib/feature-unavailable';
+import { fitLongSide, ID_PHOTO_MAX_LENGTH, ID_PHOTO_SIZES, isSavablePhoto, photoDataUri } from '@/features/photos/photo-rules';
 
 /**
  * Pediatric accounts under guardian supervision (DECISIONS.md D16; manuscript Scope & Limitations, UT-005).
  * One `Guardian_Verifications/{childUid}` document per child — there is no separate guardian login, the
  * guardian just fills this in once on the child's own account, which is what the manuscript's data
  * dictionary means by "Minor's Own User ID".
+ *
+ * The guardian's ID photo is kept in its own document, `Guardian_Id_Photos/{childUid}` (D61), as a JPEG saved as text,
+ * like profile photos (D54): Firebase Storage needs the Blaze plan and the project stays on Spark (D18). Keeping it apart
+ * from Guardian_Verifications means the admin's list does not download every ID just to show the table.
  */
 export type GuardianVerification = {
   status: 'pending' | 'approved' | 'rejected';
   guardianFullName: string;
   relationship: GuardianRelationship;
-  photoUrl: string;
   rejectionReason: string;
   submittedAt: Date | null;
 };
 
-/** Shown when the ID photo cannot be stored because Cloud Storage is not set up yet (the Firebase project is not on the Blaze plan). */
-export const GUARDIAN_UPLOAD_UNAVAILABLE =
-  `${FEATURE_UNAVAILABLE_TITLE}. A child's account needs the guardian's ID photo, and photo upload is still being set up. Please check back soon.`;
+/** The camera's picture: its local `file://` address and its size in pixels (expo-camera's takePictureAsync gives all three). */
+export type CapturedPhoto = { uri: string; width: number; height: number };
 
 /**
- * Asks Cloud Storage whether it exists, without saving anything. Choosing "For my child" is permanent (firestore.rules:
- * account_type is set once) and a child's account cannot be verified without the ID photo, so the app checks this
- * BEFORE that choice is saved, instead of letting someone lock in a child's account that can never be verified.
- * Listing a folder the rules do not let us list answers 403 ("forbidden") when the bucket exists and 404 ("not
- * found") when it does not, so no real file is needed. Only a clear "not found" says no: being offline, slow or any
- * other answer counts as available, so nobody is blocked on a guess.
+ * Shrinks the camera's picture of the ID to a JPEG "data:" address small enough for Firestore (photo-rules.ts says how
+ * small and why). Tries the sharper size first, then the smaller one if the first is still too long.
  */
-export async function isGuardianPhotoStorageAvailable(): Promise<boolean> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), 8000); });
-    await Promise.race([list(ref(storage, 'guardian_ids'), { maxResults: 1 }), timeout]);
-    return true;
-  } catch (error) {
-    return !isStorageMissing(error);
-  } finally {
-    clearTimeout(timer);
+async function prepareGuardianIdPhoto(captured: CapturedPhoto): Promise<string> {
+  for (const size of ID_PHOTO_SIZES) {
+    const context = ImageManipulator.manipulate(captured.uri);
+    context.resize(fitLongSide(captured.width, captured.height, size.longSide));
+    const image = await context.renderAsync();
+    const saved = await image.saveAsync({ format: SaveFormat.JPEG, compress: size.quality, base64: true });
+    const photo = saved.base64 ? photoDataUri(saved.base64) : '';
+    if (isSavablePhoto(photo, ID_PHOTO_MAX_LENGTH)) return photo;
   }
-}
-
-/**
- * Uploads the guardian's ID photo (its local `file://` URI, as `expo-camera` returns it) to a path only the
- * child's own account and admins can read (storage.rules).
- *
- * Two React Native quirks ruled out the more obvious approaches:
- *  - `uploadString(ref, base64, 'base64')` fails with "Creating blobs from 'ArrayBuffer' and 'ArrayBufferView'
- *    are not supported": the web SDK builds a Blob from raw bytes internally, and RN's polyfilled Blob cannot
- *    be constructed that way.
- *  - `fetch('data:...')` also fails ("unknown protocol: data"): RN's native networking only fetches
- *    http(s):// and file:// URIs.
- * Fetching the camera's own local `file://` URI, on the other hand, is the documented, working pattern: RN's
- * fetch has special handling for local files that produces a real, uploadable Blob.
- */
-async function uploadGuardianId(uid: string, localUri: string): Promise<string> {
-  const photoRef = ref(storage, `guardian_ids/${uid}/id.jpg`);
-  const blob = await (await fetch(localUri)).blob();
-  await uploadBytes(photoRef, blob, { contentType: 'image/jpeg' });
-  return getDownloadURL(photoRef);
+  throw new Error('We could not read the ID photo. Please take it again.');
 }
 
 /**
  * Submits (or resubmits after a rejection) the guardian verification for the signed-in child's own account.
- * `set(..., { merge: true })` covers both cases: firestore.rules picks `allow create` the first
- * time and `allow update` on a resubmission, based on whether the document already exists.
- *
- * The same batch copies the guardian's name and relationship (never the photo) onto the child's Users doc, so a
- * doctor the child booked can see who runs the account (QA DOC-013 part 2): a doctor can read Users but not
- * Guardian_Verifications. firestore.rules only accepts the copy when it equals the verification saved in the same
- * write, which is why both go in one batch: either both are saved or neither.
+ * One batch saves three things, so either all are saved or none:
+ *  1. the ID photo (Guardian_Id_Photos/{uid});
+ *  2. the verification itself, back to 'pending' (Guardian_Verifications/{uid}). `set(..., { merge: true })` covers both a
+ *     first submission and a resubmission: firestore.rules picks `allow create` or `allow update` by whether it exists,
+ *     and both demand that a new photo is saved in the same write;
+ *  3. the guardian's name and relationship (never the photo) copied onto the child's Users doc, so a doctor the child
+ *     booked can see who runs the account (QA DOC-013 part 2, D52): a doctor can read Users but not the other two.
  */
 export async function submitGuardianVerification(
   uid: string,
   guardianFullName: string,
   relationship: GuardianRelationship,
-  photoUri: string,
+  captured: CapturedPhoto,
 ) {
-  let photoUrl: string;
+  let photo: string;
   try {
-    photoUrl = await uploadGuardianId(uid, photoUri);
-  } catch (error) {
-    // "Not available yet" when Storage does not exist; otherwise a short plain message (with Firebase's error code,
-    // which helps the team during testing) instead of Firebase's long wording.
-    if (isStorageMissing(error)) throw new Error(GUARDIAN_UPLOAD_UNAVAILABLE);
-    const code = typeof error === 'object' && error && 'code' in error ? ` (${String((error as { code: unknown }).code)})` : '';
-    throw new Error(`We could not upload the ID photo${code}. Please check your connection and try again.`);
+    photo = await prepareGuardianIdPhoto(captured);
+  } catch {
+    throw new Error('We could not read the ID photo. Please take it again.');
   }
   const name = guardianFullName.trim();
   const batch = writeBatch(db);
+  batch.set(doc(db, 'Guardian_Id_Photos', uid), { photo, updated_at: serverTimestamp() });
   batch.set(doc(db, 'Guardian_Verifications', uid), {
     user_id: uid,
     guardian_full_name: name,
     relationship_to_minor: relationship,
-    guardian_id_photo_url: photoUrl,
     verification_status: 'pending',
     submitted_at: serverTimestamp(),
   }, { merge: true });
@@ -119,7 +92,6 @@ export function subscribeToGuardianVerification(
         status: (data.verification_status === 'approved' || data.verification_status === 'rejected') ? data.verification_status : 'pending',
         guardianFullName: String(data.guardian_full_name ?? ''),
         relationship: (data.relationship_to_minor ?? 'parent') as GuardianRelationship,
-        photoUrl: String(data.guardian_id_photo_url ?? ''),
         rejectionReason: String(data.rejection_reason ?? ''),
         submittedAt: (data.submitted_at as Timestamp | undefined)?.toDate?.() ?? null,
       });

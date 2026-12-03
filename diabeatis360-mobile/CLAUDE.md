@@ -35,7 +35,7 @@ out with a message. A provider with `is_verified == false` sees a "pending verif
 - Env vars must be prefixed `EXPO_PUBLIC_` to reach the app. Anything EXPO_PUBLIC_ is bundled into
   the app and is NOT secret. Never put the Gemini key there: DECISIONS.md D1 routes all AI calls through Cloud Functions.
   `EXPO_PUBLIC_USE_EMULATORS` is ignored in release builds (`src/firebase.js`).
-- Features that need the Blaze plan (the AI Cloud Functions, Storage for the guardian ID photo) must never show a
+- Features that need the Blaze plan (the AI Cloud Functions; the guardian ID photo moved from Storage to Firestore in D61) must never show a
   raw Firebase error or crash when the service does not exist yet: recognise it with `src/lib/feature-unavailable.ts`
   and show its "This feature isn't available yet" message (DECISIONS.md D18, `../docs/GO_LIVE.md`). `npm test` checks it.
 - Scripts: `npm run lint` (expo lint). No typecheck script; use `npx tsc --noEmit`.
@@ -120,7 +120,7 @@ Not every flow has been re-verified live since teammates' latest merges.
   (`../docs/GO_LIVE.md` A10); Facebook is team-only while its Meta app is in Development mode.
 - Notifications are in-app Firestore docs only: no push (FCM/expo-notifications), no scheduled reminders.
 - Language choice is saved, but the UI isn't translated (no i18n).
-- Pediatric/guardian verification (`Guardian_Verifications`) not built.
+- Pediatric/guardian verification is built (D16, D52); its ID photo is in Firestore `Guardian_Id_Photos` (D61), not Storage.
 
 ## Known temporary shortcuts to remove
 - Mocked payment (GCash/Maya/Card UI) stays mocked for the prototype, but it must write a real

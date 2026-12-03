@@ -45,13 +45,18 @@ async function seed() {
   await db.collection('Guardian_Verifications').doc('test-minor-child').set({
     user_id: 'test-minor-child',
     guardian_full_name: 'Maria Dela Cruz',
-    guardian_id_photo_url: 'https://example.com/test-id.jpg', // Firebase Storage download URL, see storage.rules
     relationship_to_minor: 'parent', // 'parent' | 'legal_guardian' | 'other' (D6 lowercase codes)
     verification_status: 'pending', // 'pending' | 'approved' | 'rejected'
     reviewed_by: null,
     reviewed_at: null,
     rejection_reason: null,
     submitted_at: now,
+  });
+  // The guardian's ID photo (D61): a JPEG saved as text, doc id == the child's uid. Firebase Storage needs the Blaze plan.
+  // This is a placeholder, not a real picture; a real one is about 100-250 KB of text (photo-rules.ts).
+  await db.collection('Guardian_Id_Photos').doc('test-minor-child').set({
+    photo: 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ==',
+    updated_at: now,
   });
 
   await db.collection('Providers').add({
@@ -178,4 +183,4 @@ async function seed() {
   console.log('Seeding complete! All 16 collections created.');
 }
 
-seed().catch(console.error);
+seed().catch(console.error);

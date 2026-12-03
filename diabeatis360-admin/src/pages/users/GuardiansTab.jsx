@@ -2,11 +2,11 @@ import { useMemo, useState } from 'react'
 
 import { useAuth } from '../../auth/AuthContext'
 import DataTable, { Tabs } from '../../components/DataTable'
-import { Button, ConfirmDialog, Notice, StatusBadge } from '../../components/ui'
+import { Button, ConfirmDialog, Modal, Notice, StatusBadge } from '../../components/ui'
 import { ageFrom, formatDate, toDate } from '../../lib/format'
 import { guardianRelationshipLabels } from '../../lib/labels'
 import { useCollection } from '../../lib/useCollection'
-import { approveGuardian, notifyGuardianDecision, rejectGuardian } from '../../services/guardians'
+import { approveGuardian, getGuardianIdPhoto, notifyGuardianDecision, rejectGuardian } from '../../services/guardians'
 
 // Guardian Verification (DECISIONS.md D16; manuscript Scope & Limitations, UT-005). A pediatric account
 // cannot book a consultation until its guardian's ID here is approved (firestore.rules enforces the same rule).
@@ -18,6 +18,9 @@ export default function GuardiansTab() {
   const [busyId, setBusyId] = useState(null)
   const [rejecting, setRejecting] = useState(null) // the row being rejected (reason dialog open)
   const [error, setError] = useState('')
+  // The ID photo being looked at: { row, photo, loading, error }. A "data:" image cannot be opened in a new tab (browsers
+  // block that), so it is shown here, on the page (D61).
+  const [viewing, setViewing] = useState(null)
 
   const rows = useMemo(() => {
     const byUser = Object.fromEntries(users.data.map((user) => [user.id, user]))
@@ -30,7 +33,6 @@ export default function GuardiansTab() {
           childAge: ageFrom(child?.birthdate),
           guardianName: entry.guardian_full_name || 'Unnamed guardian',
           relationship: guardianRelationshipLabels[entry.relationship_to_minor] || entry.relationship_to_minor || '—',
-          photoUrl: entry.guardian_id_photo_url || '',
           status: entry.verification_status || 'pending',
           rejectionReason: entry.rejection_reason || '',
           submittedAt: entry.submitted_at,
@@ -84,12 +86,22 @@ export default function GuardiansTab() {
     }
   }
 
+  const viewId = async (row) => {
+    setViewing({ row, photo: '', loading: true, error: '' })
+    try {
+      const photo = await getGuardianIdPhoto(row.id)
+      setViewing((current) => (current?.row.id === row.id ? { ...current, photo, loading: false } : current))
+    } catch (value) {
+      setViewing((current) => (current?.row.id === row.id ? { ...current, loading: false, error: value.message } : current))
+    }
+  }
+
   const statusTone = { pending: 'warning', approved: 'success', rejected: 'danger' }
 
   const columns = [
     { key: 'child', header: 'Child', render: (row) => (<div><p className="font-bold">{row.childName}</p><p className="text-xs text-muted">{row.childAge != null ? `${row.childAge} years old` : 'Age unknown'}</p></div>) },
     { key: 'guardian', header: 'Guardian', render: (row) => (<div><p className="font-bold">{row.guardianName}</p><p className="text-xs text-muted">{row.relationship}</p></div>) },
-    { key: 'id', header: 'ID photo', render: (row) => (row.photoUrl ? <a href={row.photoUrl} target="_blank" rel="noreferrer" className="font-bold text-brand hover:underline">View ID →</a> : '—') },
+    { key: 'id', header: 'ID photo', render: (row) => <button type="button" onClick={() => viewId(row)} className="font-bold text-brand hover:underline">View ID →</button> },
     { key: 'submitted', header: 'Submitted', render: (row) => formatDate(row.submittedAt) },
     {
       key: 'status',
@@ -143,6 +155,16 @@ export default function GuardiansTab() {
         onCancel={() => setRejecting(null)}
         onConfirm={reject}
       />
+
+      <Modal open={Boolean(viewing)} onClose={() => setViewing(null)} title={`Guardian ID: ${viewing?.row.guardianName ?? ''}`} maxWidth="max-w-2xl">
+        <p className="mb-4 text-sm text-muted">
+          For {viewing?.row.childName} ({viewing?.row.relationship}). Check that the name on the ID matches the guardian's name.
+        </p>
+        {viewing?.loading ? <p className="text-sm text-muted">Loading the ID photo…</p> : null}
+        {viewing?.error ? <Notice>{viewing.error}</Notice> : null}
+        {viewing && !viewing.loading && !viewing.error && !viewing.photo ? <Notice tone="warning">No ID photo was saved for this account.</Notice> : null}
+        {viewing?.photo ? <img src={viewing.photo} alt={`ID of ${viewing.row.guardianName}`} className="w-full rounded-2xl border border-gray-100" /> : null}
+      </Modal>
     </div>
   )
 }

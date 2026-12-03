@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { useRouter } from 'expo-router';
+import { useRouter, type Href } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
 
@@ -82,9 +82,11 @@ export default function DoctorHomeScreen() {
   const dateLine = `${t(`weekday.long.${WEEKDAYS[now.getDay()]}`)}, ${shortDay(now, language)}`;
   // A doctor with no specialty/licence/fee can't be meaningfully booked, so the dashboard nudges them to finish it.
   const profileIncomplete = profile && !isProfileComplete(profile);
-  // The word after the date (the frame's "Online"). Left out while the profile is incomplete: that doctor is not
-  // listed on Find a Doctor, so is not taking requests at all yet.
-  const status = !profile || profileIncomplete
+  // A wallet below ₱0 also hides the doctor from Find a Doctor (D47); the dashboard says so and offers the top-up (D62).
+  const walletBlocked = profile?.walletBlocked === true;
+  // The word after the date (the frame's "Online"). Left out while the doctor is not listed on Find a Doctor (profile
+  // incomplete or wallet below ₱0): they are not taking requests at all, so "Online" would mislead them.
+  const status = !profile || profileIncomplete || walletBlocked
     ? null
     : profile.availabilityMode === 'always'
       ? { text: t('doctor.schedule.always'), on: true }
@@ -131,6 +133,18 @@ export default function DoctorHomeScreen() {
         </Pressable>
 
         {failed ? <Text style={[doctorStyles.error, styles.gutter]}>{t('booking.history.loadFailed')}</Text> : null}
+
+        {walletBlocked ? (
+          <Pressable accessibilityRole="button" style={[styles.alert, styles.alertDanger]} onPress={() => router.push('/doctor/wallet' as Href)}>
+            <View style={[styles.alertIcon, styles.alertIconDanger]}>
+              <SymbolView name={{ ios: 'eye.slash.fill', android: 'visibility_off', web: 'visibility_off' }} size={16} tintColor="#D9364F" />
+            </View>
+            <View style={styles.alertCopy}>
+              <Text style={styles.alertTitle}>{t('doctor.notif.walletHidden')}</Text>
+              <Text style={styles.alertText}>{t('doctor.walletHiddenCard')}</Text>
+            </View>
+          </Pressable>
+        ) : null}
 
         {profileIncomplete ? (
           <Pressable accessibilityRole="button" style={styles.alert} onPress={() => router.push('/doctor/profile')}>
@@ -265,6 +279,8 @@ const styles = StyleSheet.create({
   meDot: { borderColor: homeColors.card, borderRadius: 8, borderWidth: 2.5, bottom: -1, height: 16, position: 'absolute', right: -1, width: 16 },
   alert: { alignItems: 'center', backgroundColor: 'rgba(251, 146, 60, 0.08)', borderRadius: 16, flexDirection: 'row', gap: 12, marginHorizontal: 24, marginTop: 20, padding: 16 },
   alertIcon: { alignItems: 'center', backgroundColor: 'rgba(251, 146, 60, 0.14)', borderRadius: 16, height: 32, justifyContent: 'center', width: 32 },
+  alertDanger: { backgroundColor: '#FBE6E9' },
+  alertIconDanger: { backgroundColor: 'rgba(217, 54, 79, 0.14)' },
   alertCopy: { flex: 1 },
   alertTitle: { color: '#0F172A', fontFamily: Brand.font.extraBold, fontSize: 14 },
   alertText: { color: homeColors.textMuted, fontFamily: Brand.font.regular, fontSize: 12, lineHeight: 18, marginTop: 2 },

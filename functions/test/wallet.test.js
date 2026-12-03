@@ -18,7 +18,7 @@ test.before(() => {
 })
 
 async function reset() {
-  for (const name of ['Wallets', 'Wallet_Transactions', 'Bookings', 'Payout_Accounts']) {
+  for (const name of ['Wallets', 'Wallet_Transactions', 'Bookings', 'Payout_Accounts', 'Notifications']) {
     const all = await db.collection(name).get()
     await Promise.all(all.docs.map((document) => document.ref.delete()))
   }
@@ -81,6 +81,35 @@ test('a top-up brings a negative wallet back and unblocks the doctor; a withdraw
   assert.deepEqual(rows.map((row) => `${row.type}:${row.amount}`).sort(), ['commission:-75', 'topup:100.5', 'topup:75', 'withdrawal:-100.5'])
   // The withdrawal names the account it went to, never more than the last 4 digits.
   assert.equal(rows.find((row) => row.type === 'withdrawal').method, 'BDO •••• 4821')
+})
+
+test('D62: the doctor is told once when the wallet goes below ₱0 (hidden) and once when a top-up brings it back', { skip }, async () => {
+  const { settleBookings, topUpWallet } = require('../lib/wallet')
+  await reset()
+  const notices = async () => (await db.collection('Notifications').where('user_id', '==', 'doc1').get()).docs
+    .map((d) => d.data())
+    .filter((n) => n.notification_type === 'wallet_update')
+    .map((n) => n.severity)
+    .sort()
+  await booking('bk1', { payment_status: 'paid' })
+  await settleBookings({ db, uid: 'doc1' }) // 0 -> 425: never below 0, no notice
+  assert.deepEqual(await notices(), [])
+
+  await topUpWallet({ db, uid: 'doc1', amount: 0.01, method: 'GCash' }) // still above 0: no notice
+  await booking('bk2', { payment_status: 'onsite', fee: 5000, platform_commission: 750 })
+  await settleBookings({ db, uid: 'doc1' }) // 425.01 -> -324.99: hidden
+  assert.deepEqual(await notices(), ['warning'])
+  await booking('bk3', { payment_status: 'onsite' })
+  await settleBookings({ db, uid: 'doc1' }) // already below 0: no second warning
+  assert.deepEqual(await notices(), ['warning'])
+
+  await topUpWallet({ db, uid: 'doc1', amount: 100, method: 'GCash' }) // still below 0: nothing yet
+  assert.deepEqual(await notices(), ['warning'])
+  await topUpWallet({ db, uid: 'doc1', amount: 299.99, method: 'GCash' }) // exactly 0: visible again
+  assert.deepEqual(await notices(), ['info', 'warning'])
+  const [notice] = (await db.collection('Notifications').where('severity', '==', 'warning').get()).docs.map((d) => d.data())
+  assert.equal(notice.is_read, false)
+  assert.equal(notice.related_id, '')
 })
 
 test('wrong amounts, methods and people are refused', { skip }, async () => {

@@ -94,7 +94,7 @@ export function FoodSearch({ choices, selected, onAdd, onRemove, placeholder }: 
  * "I don't have food allergies", under the allergy search. Allergies need an explicit answer (D25), and with no chips to
  * pick from (D40) this is how someone says they have none; it is stored as "None", and choosing an allergy clears it.
  */
-export function NoAllergiesButton({ selected, onPress }: { selected: boolean; onPress: () => void }) {
+export function NoAllergiesButton({ selected, onPress, forChild = false }: { selected: boolean; onPress: () => void; forChild?: boolean }) {
   const { t } = useT();
   return (
     <Pressable
@@ -109,7 +109,7 @@ export function NoAllergiesButton({ selected, onPress }: { selected: boolean; on
         size={22}
         tintColor={selected ? authColors.green : '#94A3B8'}
       />
-      <Text style={[styles.noAllergiesText, selected && styles.noAllergiesTextSelected]}>{t('setup.allergies.none')}</Text>
+      <Text style={[styles.noAllergiesText, selected && styles.noAllergiesTextSelected]}>{t(forChild ? 'setup.allergies.noneChild' : 'setup.allergies.none')}</Text>
     </Pressable>
   );
 }

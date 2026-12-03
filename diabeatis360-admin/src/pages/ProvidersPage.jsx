@@ -317,9 +317,11 @@ function CredentialsReview({ doctor, busy, onApprove, onReject, onRemove }) {
                   Check each title (degree, fellowship, board) before approving. Patients will see{' '}
                   <span className="font-bold">{withCredentials(doctor.full_name || 'the doctor', requested)}</span>.
                 </p>
-                <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                  <Button disabled={busy} onClick={onApprove}>Approve Credentials</Button>
-                  <Button variant="dangerOutline" disabled={busy} onClick={onReject}>Reject</Button>
+                {/* flex-auto (not two equal grid columns): each button starts at its own text width, so the
+                    longer "Approve Credentials" label is never cut off; they wrap onto two rows if the box is too narrow. */}
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button className="flex-auto" disabled={busy} onClick={onApprove}>Approve Credentials</Button>
+                  <Button variant="dangerOutline" className="flex-auto" disabled={busy} onClick={onReject}>Reject</Button>
                 </div>
               </>
             )}

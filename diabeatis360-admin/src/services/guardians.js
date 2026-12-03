@@ -1,10 +1,20 @@
-import { addDoc, collection, doc, serverTimestamp, updateDoc } from 'firebase/firestore'
+import { addDoc, collection, doc, getDoc, serverTimestamp, updateDoc } from 'firebase/firestore'
 
 import { db } from '../firebase'
 
 // Pediatric accounts under guardian supervision (DECISIONS.md D16; manuscript Scope & Limitations, UT-005).
 // The Guardian_Verifications doc id IS the child's own Auth UID. Firestore rules let only an admin change
 // verification_status, reviewed_by, reviewed_at and rejection_reason.
+
+/**
+ * The guardian's ID photo for one child's account (DECISIONS.md D61): a JPEG "data:" address kept in its own document,
+ * Guardian_Id_Photos/{childUid}, because Storage needs the Blaze plan. Read only when the admin opens it, so the list
+ * does not download every ID. Returns '' when there is none.
+ */
+export async function getGuardianIdPhoto(childUid) {
+  const snapshot = await getDoc(doc(db, 'Guardian_Id_Photos', childUid))
+  return snapshot.exists() ? String(snapshot.data().photo ?? '') : ''
+}
 
 export function approveGuardian(childUid, adminId) {
   return updateDoc(doc(db, 'Guardian_Verifications', childUid), {
