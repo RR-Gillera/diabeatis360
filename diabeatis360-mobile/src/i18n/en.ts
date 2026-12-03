@@ -1442,6 +1442,9 @@ export const en = {
   'family.result.limit': 'Your family was already texted several times today, so no new text was sent. Call them if you need help.',
   'family.result.noContacts': 'Add family contacts and we will text them the next time a reading is critical.',
   'family.result.addContacts': 'Add family contacts',
+  'family.result.noPermission': 'We could not text your family because SMS is not allowed for Diabeatis360. Allow it in your phone settings, and call them yourself now.',
+  'family.result.unavailable': 'Texting your family works only in the installed Android app. Call them yourself now.',
+  'family.smsNote': 'The text is sent from your own phone, using your load or unli-text promo.',
 
   // ---- the doctor's wallet (D47)
   'booking.error.doctorUnavailable': 'This doctor is not taking new bookings right now. Please choose another doctor or try again later.',

@@ -54,3 +54,5 @@ serviceAccountKey*.json
 
 expo-env.d.ts
 # @end expo-cli
+# Local Android build output of the in-repo native modules (modules/*, e.g. family-sms)
+modules/*/android/build/

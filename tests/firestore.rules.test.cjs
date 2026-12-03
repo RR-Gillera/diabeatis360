@@ -779,14 +779,10 @@ const without = (data, key) => Object.fromEntries(Object.entries(data).filter(([
   await deny('D45: another patient cannot read them', getDoc(doc(p2, 'Emergency_Contacts/p1')));
   await deny('D45: an admin cannot read them either', getDoc(doc(a1, 'Emergency_Contacts/p1')));
 
-  await env.withSecurityRulesDisabled(async (context) => {
-    await setDoc(doc(context.firestore(), 'Family_Alerts/logOfP1'), { patient_id: 'p1', log_id: 'logOfP1', day: '2026-11-13', status: 'sent', contacts_count: 2 });
-  });
-  await allow('D45: p1 reads the outcome of their own family alert', getDoc(doc(p1, 'Family_Alerts/logOfP1')));
-  await allow('D45: p1 can wait for an outcome that does not exist yet', getDoc(doc(p1, 'Family_Alerts/notYet')));
-  await deny('D45: another patient cannot read p1\'s alert outcome', getDoc(doc(p2, 'Family_Alerts/logOfP1')));
-  await deny('D45: a patient cannot write an alert outcome (only the server can)', setDoc(doc(p1, 'Family_Alerts/fake'), { patient_id: 'p1', status: 'sent' }));
-  await deny('D45: a patient cannot change an alert outcome', updateDoc(doc(p1, 'Family_Alerts/logOfP1'), { status: 'failed' }));
+  // Since 2026-12-02 the alert is texted by the patient's own phone and nothing records it in Firestore, so the old
+  // server-written Family_Alerts collection is closed like any unknown collection.
+  await deny('D45: Family_Alerts is no longer readable', getDoc(doc(p1, 'Family_Alerts/anything')));
+  await deny('D45: Family_Alerts is no longer writable', setDoc(doc(p1, 'Family_Alerts/fake'), { patient_id: 'p1', status: 'sent' }));
 
   // ---- D46 (QA run 2026-11-16): a consultation fee from 0 to 20,000 (ADM-005), a reading's time at most 5 minutes past
   // the server's clock (DOC-012), and a birthdate that fits the account (PAT-001)

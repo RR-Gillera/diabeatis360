@@ -6,7 +6,7 @@ import { SymbolView } from 'expo-symbols';
 import { CallEmergencyButton, EMERGENCY_NUMBER } from '@/components/ui/call-emergency-button';
 import { Brand } from '@/constants/theme';
 import { useAuth } from '@/features/auth/auth-context';
-import { subscribeToFamilyAlert, type FamilyAlertStatus } from '@/features/family/family-service';
+import { subscribeToFamilyAlert, type FamilyAlertOutcome } from '@/features/family/family-alert';
 import { subscribeToGlucoseHistory } from '@/features/glucose/glucose-service';
 import { AiRecommendations } from '@/features/glucose/glucose-ui';
 import { glucoseAlert } from '@/features/notifications/notification-service';
@@ -30,9 +30,9 @@ export default function GlucoseResultScreen() {
   const { doctors } = useLocalSearchParams<{ doctors?: string }>();
   const doctorsNotified = Number(doctors) || 0;
   const [latest, setLatest] = useState<GlucoseLogEntry | null>(null);
-  // The family text for this reading (D45). Sent in the background, so it is watched rather than waited for: the screen
-  // and its Call 911 appear at once, and this line appears when the server has an outcome. Nothing shows until then.
-  const [family, setFamily] = useState<{ status: FamilyAlertStatus; count: number } | null>(null);
+  // The family text for this reading (D45), sent from this phone in the background, so it is watched rather than waited
+  // for: the screen and its Call 911 appear at once, and this line appears when there is an outcome.
+  const [family, setFamily] = useState<FamilyAlertOutcome | null>(null);
 
   useEffect(() => {
     if (!uid) return;
@@ -83,7 +83,9 @@ export default function GlucoseResultScreen() {
               : family.status === 'sending' ? t('family.result.sending')
                 : family.status === 'failed' ? t('family.result.failed')
                   : family.status === 'limit' ? t('family.result.limit')
-                    : t('family.result.noContacts')}
+                    : family.status === 'no-permission' ? t('family.result.noPermission')
+                      : family.status === 'unavailable' ? t('family.result.unavailable')
+                        : t('family.result.noContacts')}
           </Text>
           {family.status === 'no-contacts' ? (
             <Pressable accessibilityRole="button" onPress={() => router.push('/family-contacts')} hitSlop={8}>

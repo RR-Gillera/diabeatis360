@@ -29,7 +29,7 @@ To find a passage in Word, press Ctrl+F and paste the quoted words.
 
 - [ ] **A2. What the server does** (D1, D19)
   - Network Model: "Firebase Cloud Functions execute backend processes including appointment processing, AI request handling, scheduled reminders, and other business logic".
-  - **Built:** Node.js serverless functions on **Vercel** (free plan, Singapore), not Firebase Cloud Functions: the AI features (meal and exercise suggestions, label analysis, and risk prediction [AFTER BUILD]), the Free-plan limits and the critical-reading block, the video-call pass (`joinCall`), the family SMS alert (`notifyFamily`) and the wallet (`settleWallet`, `topUpWallet`, `withdrawFromWallet`). Booking is a Firestore transaction on the phone, protected by security rules; reminders are scheduled on the phone.
+  - **Built:** Node.js serverless functions on **Vercel** (free plan, Singapore), not Firebase Cloud Functions: the AI features (meal and exercise suggestions, label analysis, and risk prediction [AFTER BUILD]), the Free-plan limits and the critical-reading block, the video-call pass (`joinCall`) and the wallet (`settleWallet`, `topUpWallet`, `withdrawFromWallet`). Booking is a Firestore transaction on the phone, protected by security rules; reminders are scheduled on the phone.
   - **Edit:** say Vercel functions everywhere the text says Cloud Functions, and describe booking and reminders where they really happen.
 
 - [ ] **A3. Push notifications (FCM)**
@@ -54,9 +54,9 @@ To find a passage in Word, press Ctrl+F and paste the quoted words.
 
 - [ ] **A5. Technology stack, Network Model, topology, hardware** (D1, D19, D37, D39, D45)
   - "The back end will be built with Node.js and Express.js" → **Node.js serverless functions on Vercel**, which call Gemini over its REST API. No Express server.
-  - Add **LiveKit** (video calls, free plan; the Vercel server signs a personal pass; D39) and **Semaphore** (SMS gateway for family alerts, D45) to the Technology Stack, Figure 55, the software table and the Network Model.
+  - Add **LiveKit** (video calls, free plan; the Vercel server signs a personal pass; D39); the family SMS alert (D45) is sent by the patient's own phone (Android `SEND_SMS`), with no SMS gateway to the Technology Stack, Figure 55, the software table and the Network Model.
   - "styled with NativeWind" and "React Native, Expo, and NativeWind" → React Native **StyleSheet with a shared theme** (NativeWind is not used by any screen).
-  - Figure 53 (Network Model diagram): "app → Vercel functions → Gemini / LiveKit / Semaphore"; the Gemini key and the other secrets never on the phone.
+  - Figure 53 (Network Model diagram): "app → Vercel functions → Gemini / LiveKit"; the family text goes from the patient's phone straight over the mobile network; the Gemini key and the other secrets never on the phone.
   - **Figure 54 / Network Topology:** "communicate directly with a central server … through a single backend server" is not how it works. Phones and the admin browser talk over HTTPS to Firebase (Authentication, Firestore) and to the Vercel functions; only the Vercel functions call Gemini, LiveKit and Semaphore. Redraw and reword.
   - **Table 23 Hardware:** "Android 10 or higher / iOS 14 or higher" → Android only (no iPhone build, D7, D23).
   - **Table 22 Software:** lists only Windows, Figma, VS Code, the browser and Firestore. Add Expo and React Native, Firebase Authentication, Cloud Firestore, Vercel, the Gemini API, LiveKit, Semaphore, React, Vite, Tailwind CSS, Recharts.
@@ -211,7 +211,7 @@ Unchanged in Capstone 2, so everything below is still open. Say once, above Tabl
   - The guardian ID photo needs the Blaze plan.
   - Booking times are Philippine time.
   - Reminders can be turned off only in the phone's settings.
-  - The family SMS alert is not an emergency service.
+  - The family SMS alert is not an emergency service; it is sent from the patient's own number, uses their load, and works only in the Android app.
   - The risk level is a guide from the person's own readings, not a diagnosis, and does not use weight or BMI [AFTER BUILD].
   - Meal photos are sample photos of a similar dish, shipped with the app, not pictures of the suggested meal (D60). Credit the photographers (Wikimedia Commons, CC licences; list in `assets/images/meals/CREDITS.md`) in the acknowledgements or references.
   - Reports are reviewed by an admin, not answered instantly [AFTER BUILD].

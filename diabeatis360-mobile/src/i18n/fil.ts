@@ -1440,6 +1440,9 @@ export const fil: Record<MessageKey, string> = {
   'family.result.limit': 'Ilang beses nang na-text ang pamilya mo ngayong araw, kaya walang bagong text na ipinadala. Tawagan sila kung kailangan mo ng tulong.',
   'family.result.noContacts': 'Magdagdag ng family contacts at ite-text namin sila sa susunod na kritikal ang reading.',
   'family.result.addContacts': 'Magdagdag ng family contacts',
+  'family.result.noPermission': 'Hindi namin ma-text ang pamilya mo dahil hindi pinapayagan ang SMS para sa Diabeatis360. Payagan ito sa settings ng phone mo, at tawagan mo sila ngayon.',
+  'family.result.unavailable': 'Gumagana lang ang pag-text sa pamilya sa naka-install na Android app. Tawagan mo sila ngayon.',
+  'family.smsNote': 'Ipinapadala ang text mula sa sarili mong phone, gamit ang load o unli-text promo mo.',
 
   // ---- the doctor's wallet (D47)
   'booking.error.doctorUnavailable': 'Hindi tumatanggap ng bagong booking ang doktor na ito ngayon. Pumili ng ibang doktor o subukan ulit mamaya.',
