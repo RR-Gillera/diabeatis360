@@ -60,9 +60,9 @@ export function BottomNav({ active }: { active: NavTarget }) {
   // left a pile of screens that each needed their own back press to unwind.
   // dismissTo pops back to the tab if it is already on the stack and otherwise
   // replaces the current screen, so the stack never grows from tab switching.
-  // Not skipped when the tab is already active, because leaf screens such as
-  // Notifications and Rewards render this bar with active="home" — a guard
-  // there would leave the tab bar dead on exactly the screens that need it.
+  // Only the four tab screens (Home, Log, Doctors, Profile) draw this bar.
+  // Every other page (Notifications, Rewards, Language, ...) has a back button
+  // and no bar, the same rule as the doctor app (D55, D63).
   const renderItem = (item: (typeof navItems)[number]) => {
     const isActive = item.key === active;
     const color = isActive ? homeColors.green : homeColors.textMuted;

@@ -19,7 +19,7 @@ import { badgeText } from '@/features/gamification/badge-text';
 import { milestoneProgress, weeklyChallenges } from '@/features/gamification/challenges';
 import { memberTier, TIER_START } from '@/features/gamification/member-tier';
 import { TierBadge } from '@/features/profile/profile-ui';
-import { BottomNav, homeColors } from '@/features/home/home-ui';
+import { homeColors } from '@/features/home/home-ui';
 import { useSafeBack } from '@/hooks/use-safe-back';
 import { useT } from '@/i18n/language-context';
 
@@ -189,7 +189,6 @@ export default function RewardsScreen() {
           );
         })}
       </ScrollView>
-      <BottomNav active="home" />
     </View>
   );
 }
@@ -201,7 +200,7 @@ const styles = StyleSheet.create({
   headerCopy: { flex: 1 },
   title: { color: '#0F172A', fontFamily: Brand.font.extraBold, fontSize: 24 },
   subtitle: { color: homeColors.textMuted, fontFamily: Brand.font.medium, fontSize: 14, marginTop: 2 },
-  scroll: { padding: 24, paddingBottom: 140 },
+  scroll: { padding: 24, paddingBottom: 48 },
   error: { color: '#D9364F', fontFamily: Brand.font.regular, fontSize: 13, marginBottom: 12 },
   // Figma "My Rewards": the points card with the tier pill and the progress bar to the next milestone.
   milestoneCard: { backgroundColor: homeColors.card, borderColor: '#F5B53F', borderRadius: 28, borderWidth: 2, gap: 8, marginBottom: 16, padding: 22 },

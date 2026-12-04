@@ -7,7 +7,7 @@ intent. Names below are lowercase for readability. If this file and seed.cjs dis
 | Collection | Doc ID | Key fields |
 |---|---|---|
 | users | Auth UID | email, full_name, birthdate (ts), activity_level, dietary_preference, disliked_ingredients (D40), diabetes_type, location, language_preference, account_type (`self`/`minor`, D16, set once), guardian_full_name + guardian_relationship (D52: `minor` only, a copy of its Guardian_Verifications, kept equal by the rules, so a booked doctor sees the guardian; for a `minor`, full_name is the CHILD's name), phone_number (D49: doctors only, optional, `''` or `+639XXXXXXXXX`, checked by the rules; on Users so patients cannot read it), created_at, is_active |
-| guardian_verifications | **the child's own Auth UID** (D16: one per pediatric account, not auto — matches the manuscript's "Minor's Own User ID") | user_id, guardian_full_name, guardian_id_photo_url (Firebase Storage download URL), relationship_to_minor (`parent`/`legal_guardian`/`other`), verification_status (`pending`/`approved`/`rejected`), reviewed_by, reviewed_at, rejection_reason, submitted_at |
+| guardian_verifications | **the child's own Auth UID** (D16: one per pediatric account, not auto — matches the manuscript's "Minor's Own User ID") | user_id, guardian_full_name, relationship_to_minor (`parent`/`legal_guardian`/`other`), verification_status (`pending`/`approved`/`rejected`), reviewed_by, reviewed_at, rejection_reason, submitted_at |
 | providers | Auth UID | email, full_name, specialty, prc_license_number, city, consultation_fee (number), is_verified, verified_by, created_at, is_active |
 | admins | Auth UID | email, full_name, role (`super_admin`/`admin`), last_login, created_at |
 | glucose_logs | auto | patient_id, reading_mgdl (int mg/dL), context (`before_meal`/`after_meal`), notes, logged_at, created_at, interpretation (D13: the app's names are final), edit_count (int, D44: how many times it was changed; absent = never) |
@@ -19,7 +19,7 @@ intent. Names below are lowercase for readability. If this file and seed.cjs dis
 | gamification | user uid recommended | user_id, streak_count, total_points, updated_at |
 | badges | auto | badge_name, badge_description, criteria |
 | user_badges | auto | user_id, badge_id, earned_at |
-| notifications | auto | user_id, notification_type, message, scheduled_time, is_read, sent_at |
+| notifications | auto | user_id, notification_type, message, scheduled_time, is_read, sent_at (types include `wallet_update`, D62: written only by the wallet server when a doctor's wallet crosses ₱0; severity `warning` = hidden from Find a Doctor, `info` = visible again) |
 | subscription_plans | auto | plan_name, price, duration_days, created_at |
 | subscriptions | auto | user_id, plan_id, status (`trial`/`active`/`expired`/`cancelled`), started_at, expires_at, created_at |
 
@@ -74,7 +74,9 @@ Rules intent:
 - **Products:** removed (D12 reversed, 2026-11-19). There is no rule for it, so nobody can read or write it.
 - **Nutrition_Scans** gained `source` (always `gemini_label`). Older scans may still carry `product_id` / `source: 'product_memory'` from the barcode feature; nothing reads them.
 
-## Firebase Storage (DECISIONS.md D16)
+## Firebase Storage (DECISIONS.md D16) — NOT USED since D61 (2026-12-03)
+> The guardian's ID photo moved to Firestore (`Guardian_Id_Photos`, below) because Storage needs the Blaze plan. Nothing writes to Storage now; this section is kept as history. Older test data may still carry `guardian_id_photo_url`.
+
 The ONLY thing ever stored here is a guardian's ID photo for a pediatric account. Nutrition-label photos are
 still never stored anywhere (D2) — this is a deliberate exception, because an ID photo is sensitive personal
 data under the Data Privacy Act and needs real, lasting access control, unlike a food photo nobody needs back.
@@ -152,6 +154,13 @@ No index is needed: the drawer reads `Admin_Access_Log where booking_id ==` and 
 | Profile_Photos | the person's Auth UID (patient or doctor) | photo (a `data:image/jpeg;base64,…` address of a 256 × 256 JPEG, at most 200,000 characters; about 15–40 KB in practice), updated_at (server time) | a doctor's photo: any signed-in user. A patient's photo: the patient, admins, and doctors with a Care_Links share (D22) | The profile photo. Written only by its owner. A patient may delete it; a doctor can only replace it. |
 
 Plus `Providers.has_photo` (boolean): the rules accept true only when the doctor's Profile_Photos document exists after the same write. A doctor needs it to be listed on Find a Doctor. Why not Firebase Storage: it needs the Blaze plan (D18). Why not a field on Users/Providers: Find a Doctor reads every Providers document and would download every photo, and a patient's photo has fewer readers than `Users`. No index: read by document ID.
+
+## Guardian ID photos — `Guardian_Id_Photos` (DECISIONS.md D61, 2026-12-03; amends D16)
+| Collection | Doc ID | Fields | Who reads | Meaning |
+|---|---|---|---|---|
+| Guardian_Id_Photos | the child's own Auth UID (same as its Guardian_Verifications doc) | photo (a `data:image/jpeg;base64,…` address, 1200 px on the longer side, at most 400,000 characters; about 100–250 KB in practice), updated_at (server time) | the child's own account and admins (never doctors) | The guardian's ID photo for a child's account. Written only by the child's own account, before the first submission or after a rejection. Never deleted. |
+
+A verification (first or resubmitted) is accepted only with a new photo saved in the same write. Why not Storage: it needs the Blaze plan (D18). Why not a field on Guardian_Verifications: the admin's list reads every verification and would download every ID. No index: read by document ID.
 
 ## App PIN — `App_Pins` (DECISIONS.md D53, 2026-11-20; amends D42)
 | Collection | Doc ID | Fields | Who reads | Meaning |

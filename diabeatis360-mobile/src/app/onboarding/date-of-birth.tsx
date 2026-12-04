@@ -35,6 +35,8 @@ export default function DateOfBirthScreen() {
   // Only the years that fit the account (D41), so this year is not offered to an adult and the year an adult was born is
   // not 18 rows down. The age check below still decides the boundary year. The wheels are drawn only once this is known
   // (QA PAT-001): the list used to change under them a moment after the screen opened.
+  // On a child's account every answer here is about the child, so the screen says "the child", not "you" (D16).
+  const isChild = accountType === 'minor';
   const years = useMemo(() => (accountType ? birthYearsFor(accountType) : undefined), [accountType]);
 
   const save = async () => {
@@ -52,7 +54,7 @@ export default function DateOfBirthScreen() {
       await saveOnboardingValue(email, 'dateOfBirth', formatted, uid);
       router.push('/onboarding/condition');
     } catch {
-      setAgeError(t('setup.birth.saveFailed'));
+      setAgeError(t(isChild ? 'setup.birth.saveFailedChild' : 'setup.birth.saveFailed'));
     } finally {
       setSaving(false);
     }
@@ -62,12 +64,12 @@ export default function DateOfBirthScreen() {
     <SetupScreen
       section={t('setup.section.personal')}
       percent={SETUP_PROGRESS.dateOfBirth}
-      title={t('setup.birth.title')}
-      subtitle={t('setup.birth.subtitle')}
+      title={t(isChild ? 'setup.birth.titleChild' : 'setup.birth.title')}
+      subtitle={t(isChild ? 'setup.birth.subtitleChild' : 'setup.birth.subtitle')}
       onBack={() => router.back()}
       footer={<>
         <AuthButton title={saving ? t('common.saving') : t('common.next')} icon="next" onPress={save} disabled={!formatted || saving} />
-        <SetupHint icon={{ ios: 'lock.shield', android: 'shield' }}>{t('setup.birth.hint')}</SetupHint>
+        <SetupHint icon={{ ios: 'lock.shield', android: 'shield' }}>{t(isChild ? 'setup.birth.hintChild' : 'setup.birth.hint')}</SetupHint>
       </>}
     >
       <View style={styles.wheels}>
@@ -76,7 +78,7 @@ export default function DateOfBirthScreen() {
 
       <View style={styles.datePill}>
         <SymbolView name={{ ios: 'calendar', android: 'calendar_month', web: 'calendar_month' }} size={18} tintColor={authColors.green} />
-        <Text style={styles.dateText}>{formatted ? date(formatted) : t('setup.birth.placeholder')}</Text>
+        <Text style={styles.dateText}>{formatted ? date(formatted) : t(isChild ? 'setup.birth.placeholderChild' : 'setup.birth.placeholder')}</Text>
       </View>
 
       {/* No link to the other account type (D41): "For me" or "For my child" was saved on the step before, and the rules

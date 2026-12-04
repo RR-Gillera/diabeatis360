@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useRouter } from 'expo-router';
+import { useRouter, type Href } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
 
@@ -11,8 +11,9 @@ import { formatApptTime, formatFee, shortApptDay } from '@/features/booking/book
 import { DoctorBottomNav, doctorStyles, EmptyState } from '@/features/doctor/doctor-ui';
 import type { ProviderBookingEntry } from '@/features/booking/types';
 import { homeColors } from '@/features/home/home-ui';
+import { AnnouncementModal, type AnnouncementToRead } from '@/features/notifications/announcement-modal';
 import { sortNotices } from '@/features/notifications/doctor-notices';
-import { shortTime } from '@/features/notifications/notification-display';
+import { announcementPreview, shortTime } from '@/features/notifications/notification-display';
 import { markAllNotificationsRead, markNotificationRead, subscribeToNotifications, type NotificationEntry } from '@/features/notifications/notification-service';
 import { useT } from '@/i18n/language-context';
 import { type Language, type MessageKey } from '@/i18n/translate';
@@ -39,6 +40,10 @@ type Notice = {
   bookingId?: string;
   /** A reply to the doctor's report (D51): tapping opens Report a problem. */
   opensReports?: boolean;
+  /** The wallet went below ₱0 or back (D62): tapping opens My Wallet. */
+  opensWallet?: boolean;
+  /** An admin announcement: the row shows its first 500 characters, and tapping opens the full text in a pop-up. */
+  announcement?: boolean;
   unread?: boolean;
   /** A booking request still waiting for an answer: listed first. */
   pending?: boolean;
@@ -138,6 +143,8 @@ export default function DoctorNotificationsScreen() {
   const [filter, setFilter] = useState<DoctorFilter>('all');
   const [marking, setMarking] = useState(false);
   const [markFailed, setMarkFailed] = useState(false);
+  // The announcement open in the full-text pop-up (null = closed).
+  const [reading, setReading] = useState<AnnouncementToRead | null>(null);
 
   useEffect(() => {
     if (!uid) return;
@@ -227,9 +234,31 @@ export default function DoctorNotificationsScreen() {
         color: '#64748B',
         background: '#EEF1F5',
       }));
+    // The wallet went below ₱0, so patients cannot find this doctor, or a top-up made them visible again (D62). The server
+    // stores an English message; the words shown come from the app, so they follow the doctor's language.
+    const walletNotices: Notice[] = stored
+      .filter((entry) => entry.type === 'wallet_update')
+      .map((entry) => {
+        const hidden = entry.severity === 'warning';
+        return {
+          id: entry.id,
+          kind: 'other' as const,
+          patientId: '',
+          notificationId: entry.id,
+          opensWallet: true,
+          unread: !entry.isRead,
+          title: hidden ? t('doctor.notif.walletHidden') : t('doctor.notif.walletVisible'),
+          detail: hidden ? t('doctor.notif.walletHiddenText') : t('doctor.notif.walletVisibleText'),
+          when: entry.sentAt,
+          icon: hidden ? 'eye.slash.fill' as const : 'eye.fill' as const,
+          iconAndroid: hidden ? 'visibility_off' as const : 'visibility' as const,
+          color: hidden ? '#D9364F' : homeColors.green,
+          background: hidden ? '#FBE6E9' : homeColors.greenTint,
+        };
+      });
     // Every other stored notification: admin announcements, missed video calls, "Your patient ended the consultation.",
     // reminders. These used to be left out, so the bell showed a red dot for something this list never showed.
-    const listedTypes: NotificationEntry['type'][] = ['message', 'doctor_verification', 'glucose_alert', 'report_update'];
+    const listedTypes: NotificationEntry['type'][] = ['message', 'doctor_verification', 'glucose_alert', 'report_update', 'wallet_update'];
     const otherNotices: Notice[] = stored
       .filter((entry) => !listedTypes.includes(entry.type))
       .map((entry) => {
@@ -241,6 +270,7 @@ export default function DoctorNotificationsScreen() {
           notificationId: entry.id,
           // A booking update (missed call, ended consultation) opens that consultation, like Recent Activity does.
           bookingId: isBooking ? entry.relatedId || undefined : undefined,
+          announcement: entry.type === 'announcement',
           unread: !entry.isRead,
           title: t(`notif.kind.${entry.type}` as MessageKey),
           detail: entry.message,
@@ -251,7 +281,7 @@ export default function DoctorNotificationsScreen() {
           background: '#EEF1F5',
         };
       });
-    const list = [...criticalNotices, ...messageNotices, ...verificationNotices, ...reportNotices, ...otherNotices, ...toNotices(appointments, t, language)];
+    const list = [...criticalNotices, ...messageNotices, ...verificationNotices, ...reportNotices, ...walletNotices, ...otherNotices, ...toNotices(appointments, t, language)];
     // An unread critical reading first (D28), then pending requests and other unread notices, then the rest; newest
     // first within each — the doctor's action queue matters more than strict chronology (doctor-notices.ts).
     return sortNotices(list);
@@ -317,6 +347,8 @@ export default function DoctorNotificationsScreen() {
                   if (notice.bookingId) router.push({ pathname: '/consultation/[id]', params: { id: notice.bookingId } });
                   else if (notice.patientId) router.push({ pathname: '/doctor/patient/[id]', params: { id: notice.patientId } });
                   else if (notice.opensReports) router.push('/report-problem');
+                  else if (notice.opensWallet) router.push('/doctor/wallet' as Href);
+                  else if (notice.announcement) setReading({ message: notice.detail, sentAt: notice.when });
                 }}
               >
                 <View style={[styles.icon, { backgroundColor: notice.background }]}>
@@ -327,8 +359,9 @@ export default function DoctorNotificationsScreen() {
                     <Text style={[styles.title, notice.critical && styles.titleCritical]}>{notice.title}</Text>
                     <Text style={styles.when}>{shortTime(notice.when, now, language)}</Text>
                   </View>
+                  {/* A long announcement shows its first 500 characters then "..."; tapping it opens the full text. */}
                   <Text style={[styles.detail, notice.critical && styles.detailCritical]}>
-                    <BoldName text={notice.detail} name={notice.highlight} />
+                    <BoldName text={notice.announcement ? announcementPreview(notice.detail) : notice.detail} name={notice.highlight} />
                   </Text>
                 </View>
               </Pressable>
@@ -336,6 +369,7 @@ export default function DoctorNotificationsScreen() {
           </View>
         )}
       </ScrollView>
+      <AnnouncementModal announcement={reading} onClose={() => setReading(null)} />
       <DoctorBottomNav active="notifications" />
     </View>
   );

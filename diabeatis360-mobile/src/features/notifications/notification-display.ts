@@ -4,7 +4,7 @@
 import { shortDay, translate, type Language, type MessageKey } from '@/i18n/translate';
 
 /** Same values as NotificationType in notification-service.ts (kept as plain strings so this file has no imports). */
-type Kind = 'glucose_alert' | 'booking_update' | 'message' | 'reminder' | 'announcement' | 'guardian_verification' | 'doctor_verification' | 'report_update';
+type Kind = 'glucose_alert' | 'booking_update' | 'message' | 'reminder' | 'announcement' | 'guardian_verification' | 'doctor_verification' | 'report_update' | 'wallet_update';
 
 export type NotificationFilter = 'all' | 'appointments' | 'messages' | 'alerts';
 
@@ -20,7 +20,7 @@ export function matchesFilter(kind: Kind, filter: NotificationFilter) {
   if (filter === 'all') return true;
   if (filter === 'appointments') return kind === 'booking_update';
   if (filter === 'messages') return kind === 'message';
-  return kind === 'glucose_alert' || kind === 'guardian_verification' || kind === 'doctor_verification';
+  return kind === 'glucose_alert' || kind === 'guardian_verification' || kind === 'doctor_verification' || kind === 'wallet_update';
 }
 
 const TITLES: Record<Kind, string> = {
@@ -32,11 +32,25 @@ const TITLES: Record<Kind, string> = {
   guardian_verification: 'Guardian verification',
   doctor_verification: 'Account verification',
   report_update: 'Reply to your report',
+  wallet_update: 'Wallet',
 };
 
 export function notificationTitle(kind: Kind, language: Language = 'English') {
   if (language === 'English') return TITLES[kind] ?? 'Notification';
   return TITLES[kind] ? translate(language, `notif.kind.${kind}` as MessageKey) : translate(language, 'notif.kind.other');
+}
+
+/** How many characters of an announcement the Notifications list shows before "..."; tapping it shows the rest. */
+export const ANNOUNCEMENT_PREVIEW_CHARS = 500;
+
+/**
+ * The start of a long announcement for the list: the first `max` characters (line breaks kept), then "...".
+ * Array.from counts characters, not UTF-16 units, so an emoji is never cut in half. Short text is returned unchanged.
+ */
+export function announcementPreview(text: string, max: number = ANNOUNCEMENT_PREVIEW_CHARS) {
+  const characters = Array.from(text);
+  if (characters.length <= max) return text;
+  return `${characters.slice(0, max).join('').trimEnd()}...`;
 }
 
 /** A filter tab's label in the person's language. */

@@ -13,7 +13,7 @@ import { POINTS_PER_LOG } from '@/features/gamification/gamification-service';
 import { subscribeToGlucoseHistory } from '@/features/glucose/glucose-service';
 import type { GlucoseLogEntry, Interpretation } from '@/features/glucose/types';
 import { activityWhen, buildActivityFeed, type ActivityItem } from '@/features/home/activity-feed';
-import { BottomNav, homeColors } from '@/features/home/home-ui';
+import { homeColors } from '@/features/home/home-ui';
 import { useSafeBack } from '@/hooks/use-safe-back';
 import { useT } from '@/i18n/language-context';
 
@@ -126,7 +126,6 @@ export default function ActivityScreen() {
         {!loading && shown.length === 0 ? <Text style={styles.empty}>{t('activity.empty')}</Text> : null}
         {shown.length ? <View style={styles.card}>{shown.map(renderItem)}</View> : null}
       </ScrollView>
-      <BottomNav active="home" />
     </View>
   );
 }
@@ -143,7 +142,7 @@ const styles = StyleSheet.create({
   filterActive: { backgroundColor: homeColors.green, borderColor: homeColors.green },
   filterText: { color: homeColors.textMuted, fontFamily: Brand.font.bold, fontSize: 13 },
   filterTextActive: { color: '#FFFFFF' },
-  scroll: { padding: 24, paddingBottom: 140 },
+  scroll: { padding: 24, paddingBottom: 48 },
   error: { color: '#D9364F', fontFamily: Brand.font.regular, fontSize: 13, marginBottom: 12 },
   loader: { marginTop: 24 },
   empty: { color: homeColors.textFaint, fontFamily: Brand.font.regular, fontSize: 13, marginTop: 16, textAlign: 'center' },

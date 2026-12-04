@@ -9,7 +9,6 @@ import { Card } from '@/components/ui/card';
 import { Brand } from '@/constants/theme';
 import { subscribeToSuggestion } from '@/features/ai/ai-service';
 import type { ExerciseSuggestion, SavedSuggestion } from '@/features/ai/types';
-import { BottomNav } from '@/features/home/home-ui';
 import { useSafeBack } from '@/hooks/use-safe-back';
 import { useT } from '@/i18n/language-context';
 
@@ -87,14 +86,13 @@ export default function ExerciseDetailsScreen() {
           </View>
         ) : null}
       </ScrollView>
-      <BottomNav active="home" />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { backgroundColor: Brand.colors.background, flex: 1 },
-  scroll: { paddingBottom: 140 },
+  scroll: { paddingBottom: 48 },
   pad: { paddingHorizontal: Brand.sizes.screenPadding },
   header: { alignItems: 'center', flexDirection: 'row', gap: 16, paddingBottom: 16, paddingHorizontal: Brand.sizes.screenPadding, paddingTop: 12 },
   backButton: { alignItems: 'center', backgroundColor: Brand.colors.card, borderRadius: 20, height: 40, justifyContent: 'center', width: 40 },

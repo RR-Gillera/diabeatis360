@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { NOTIFICATION_FILTERS, matchesFilter, notificationTitle, shortTime } from './notification-display.ts';
+import { ANNOUNCEMENT_PREVIEW_CHARS, NOTIFICATION_FILTERS, announcementPreview, matchesFilter, notificationTitle, shortTime } from './notification-display.ts';
 
 test('the four tabs are the ones in the frame, in order', () => {
   assert.deepEqual(NOTIFICATION_FILTERS.map((tab) => tab.label), ['All', 'Appointments', 'Messages', 'Alerts']);
@@ -21,6 +21,23 @@ test('every kind has a readable title', () => {
   assert.equal(notificationTitle('glucose_alert'), 'Out-of-range reading');
   assert.equal(notificationTitle('message'), 'New message');
   assert.equal(notificationTitle('something-new'), 'Notification');
+});
+
+test('a long announcement shows its first 500 characters then "...", a short one is unchanged', () => {
+  assert.equal(ANNOUNCEMENT_PREVIEW_CHARS, 500);
+  const short = 'Maintenance: the app is offline Sunday 2-4 AM.';
+  assert.equal(announcementPreview(short), short);
+  const exact = 'a'.repeat(500);
+  assert.equal(announcementPreview(exact), exact);
+  const long = `December 3, 2026\nDear Valued Clients,\n${'x'.repeat(2000)}`;
+  const preview = announcementPreview(long);
+  assert.ok(preview.endsWith('...'));
+  assert.equal(preview, `${long.slice(0, 500)}...`);
+  assert.ok(preview.startsWith('December 3, 2026\nDear Valued Clients,\n'), 'line breaks are kept');
+  // Spaces before the cut are dropped so it never reads "word ...".
+  assert.equal(announcementPreview('abc   def', 5), 'abc...');
+  // An emoji counts as one character and is never split.
+  assert.equal(announcementPreview('😀😀😀😀', 2), '😀😀...');
 });
 
 test('times read like the frame: minutes, hours today, Yesterday, then the date', () => {

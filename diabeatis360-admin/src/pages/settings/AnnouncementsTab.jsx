@@ -6,7 +6,7 @@ import { TrashIcon } from '../../components/icons'
 import { Button, Card, ConfirmDialog, Notice, SelectField, StatusBadge, TextArea, TextField } from '../../components/ui'
 import { formatDate, toDate } from '../../lib/format'
 import { useCollection } from '../../lib/useCollection'
-import { audiences, deleteAnnouncement, publishAnnouncement, saveAnnouncementDraft } from '../../services/announcements'
+import { audiences, deleteAnnouncement, MESSAGE_MAX, publishAnnouncement, saveAnnouncementDraft } from '../../services/announcements'
 
 const audienceLabel = Object.fromEntries(audiences.map((option) => [option.value, option.label]))
 const emptyForm = { id: null, title: '', message: '', audience: 'all' }
@@ -26,9 +26,16 @@ export default function AnnouncementsTab() {
   const rows = [...history.data].sort((a, b) => (toDate(b.published_at ?? b.created_at)?.getTime() ?? 0) - (toDate(a.published_at ?? a.created_at)?.getTime() ?? 0))
 
   const valid = () => {
-    if (form.title.trim() && form.message.trim()) return true
-    setResult({ tone: 'error', text: 'Please fill in all required fields.' })
-    return false
+    if (!form.title.trim() || !form.message.trim()) {
+      setResult({ tone: 'error', text: 'Please fill in all required fields.' })
+      return false
+    }
+    // Checked before anything is sent, so a too-long message never reaches some users and then fails.
+    if (form.message.trim().length > MESSAGE_MAX) {
+      setResult({ tone: 'error', text: `The message is too long to send (${form.message.trim().length.toLocaleString()} of ${MESSAGE_MAX.toLocaleString()} characters). Please shorten it.` })
+      return false
+    }
+    return true
   }
 
   const saveDraft = async () => {
@@ -123,7 +130,7 @@ export default function AnnouncementsTab() {
         <h3 className="mb-4 text-lg font-extrabold">{form.id ? 'Edit Draft' : 'Create Announcement'}</h3>
         <div className="space-y-4">
           <TextField label="Announcement title" placeholder="e.g. New Feature Release" maxLength={80} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
-          <TextArea label="Announcement message" placeholder="Write your message here…" rows={5} maxLength={500} value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} />
+          <TextArea label="Announcement message" placeholder="Write your message here…" rows={8} value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} />
           <SelectField label="Target audience" value={form.audience} onChange={(e) => setForm({ ...form, audience: e.target.value })}>
             {audiences.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
           </SelectField>

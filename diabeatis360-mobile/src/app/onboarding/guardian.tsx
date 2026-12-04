@@ -7,7 +7,7 @@ import { CameraView, useCameraPermissions } from 'expo-camera';
 import { authColors, authStyles, AuthButton } from '@/features/auth/auth-ui';
 import { useAuth } from '@/features/auth/auth-context';
 import { saveOnboardingValue } from '@/features/auth/onboarding';
-import { GUARDIAN_UPLOAD_UNAVAILABLE, submitGuardianVerification, subscribeToGuardianVerification } from '@/features/auth/guardian-service';
+import { type CapturedPhoto, submitGuardianVerification, subscribeToGuardianVerification } from '@/features/auth/guardian-service';
 import { GUARDIAN_RELATIONSHIPS, type GuardianRelationship } from '@/constants/enums';
 import { useSafeBack } from '@/hooks/use-safe-back';
 import { useT } from '@/i18n/language-context';
@@ -33,7 +33,8 @@ export default function GuardianScreen() {
   const [name, setName] = useState('');
   // Nothing is chosen in advance (D40); a resubmission starts from the relationship sent before.
   const [relationship, setRelationship] = useState<GuardianRelationship | null>(null);
-  const [photoPreview, setPhotoPreview] = useState<string | null>(null);
+  // The camera's picture of the ID: shown as a preview here, shrunk and saved only when the form is submitted.
+  const [photo, setPhoto] = useState<CapturedPhoto | null>(null);
   const [showCamera, setShowCamera] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -60,21 +61,21 @@ export default function GuardianScreen() {
   };
 
   const capture = async () => {
-    const photo = await cameraRef.current?.takePictureAsync({ quality: 0.6 });
-    if (!photo?.uri) return;
-    setPhotoPreview(photo.uri);
+    const picture = await cameraRef.current?.takePictureAsync({ quality: 0.6 });
+    if (!picture?.uri) return;
+    setPhoto({ uri: picture.uri, width: picture.width, height: picture.height });
     setShowCamera(false);
   };
 
   const submit = async () => {
-    if (!uid || !childName.trim() || !name.trim() || !photoPreview || !relationship || submitting) return;
+    if (!uid || !childName.trim() || !name.trim() || !photo || !relationship || submitting) return;
     setSubmitting(true);
     setError('');
     try {
       // Reached from "For my child" (or from Profile to resubmit); this is where account_type is guaranteed to end up
       // 'minor' (DECISIONS.md D16). The birthdate step no longer links here (D41).
       if (email) await saveOnboardingValue(email, 'accountType', 'minor', uid);
-      await submitGuardianVerification(uid, name, relationship, photoPreview);
+      await submitGuardianVerification(uid, name, relationship, photo);
       if (childName.trim() !== (displayName ?? '').trim()) await updateDisplayName(childName);
       if (isResubmit) {
         goBack();
@@ -84,7 +85,7 @@ export default function GuardianScreen() {
     } catch (value) {
       // The service words its errors in English; in Filipino the same cases are said in Filipino (D33).
       const message = value instanceof Error ? value.message : '';
-      setError(message === GUARDIAN_UPLOAD_UNAVAILABLE ? t('setup.guardian.uploadOff') : language === 'English' && message ? message : t('setup.guardian.failed'));
+      setError(language === 'English' && message ? message : t('setup.guardian.failed'));
     } finally {
       setSubmitting(false);
     }
@@ -134,9 +135,9 @@ export default function GuardianScreen() {
 
       <Text style={styles.label}>{t('setup.guardian.photo')}</Text>
       <Text style={styles.idHint}>{t('setup.guardian.photoHint')}</Text>
-      {photoPreview ? (
+      {photo ? (
         <Pressable onPress={openCamera} style={styles.photoPreviewWrap}>
-          <Image source={{ uri: photoPreview }} style={styles.photoPreview} resizeMode="cover" />
+          <Image source={{ uri: photo.uri }} style={styles.photoPreview} resizeMode="cover" />
           <Text style={styles.retake}>{t('scan.retake')}</Text>
         </Pressable>
       ) : (
@@ -149,7 +150,7 @@ export default function GuardianScreen() {
 
       <View style={styles.bottom}>
         {submitting ? <ActivityIndicator color={authColors.green} /> : (
-          <AuthButton title={isResubmit ? t('setup.guardian.resubmit') : t('common.continue')} onPress={submit} disabled={!childName.trim() || !name.trim() || !photoPreview || !relationship} />
+          <AuthButton title={isResubmit ? t('setup.guardian.resubmit') : t('common.continue')} onPress={submit} disabled={!childName.trim() || !name.trim() || !photo || !relationship} />
         )}
       </View>
     </KeyboardSafeScroll>

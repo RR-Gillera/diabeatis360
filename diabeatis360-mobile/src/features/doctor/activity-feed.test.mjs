@@ -75,6 +75,10 @@ test('tapping a row opens the same places as the Inbox', () => {
   assert.deepEqual(activityTarget(review, patients), { screen: 'profile' });
   const [reply] = buildDoctorActivity([], [notice('r', 'report_update', '2026-11-22T02:00:00Z')]);
   assert.deepEqual(activityTarget(reply, patients), { screen: 'reports' });
+  // D62: "Patients can't find you" (wallet below ₱0) and "visible again" open My Wallet; they are the account's rows.
+  const [wallet] = buildDoctorActivity([], [notice('w', 'wallet_update', '2026-11-22T02:00:00Z')]);
+  assert.deepEqual(activityTarget(wallet, patients), { screen: 'wallet' });
+  assert.equal(noticeGroup('wallet_update'), 'account');
   const [loose] = buildDoctorActivity([], [notice('x', 'announcement', '2026-11-22T02:00:00Z')]);
   assert.equal(activityTarget(loose, patients), null);
 });

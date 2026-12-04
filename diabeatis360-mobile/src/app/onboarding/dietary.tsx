@@ -11,6 +11,7 @@ import { SETUP_PROGRESS, SetupNeedAnswer, SetupOption, SetupScreen } from '@/fea
 import { INGREDIENT_CHOICES } from '@/constants/food-words';
 import { Brand } from '@/constants/theme';
 import { resetTo } from '@/lib/navigation';
+import { useIsChildAccount } from '@/features/auth/use-child-account';
 import { useT } from '@/i18n/language-context';
 
 // Figma "Profile Setup Step 9" (Any dietary preferences?). The LAST onboarding step since D29: the Notification Setup
@@ -23,6 +24,7 @@ export default function DietaryScreen() {
   const router = useRouter();
   const { email, uid } = useAuth();
   const { t } = useT();
+  const isChild = useIsChildAccount(); // a child's account says "the child", not "you" (D16)
   const [diet, setDiet] = useState('');
   const [disliked, setDisliked] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
@@ -46,8 +48,8 @@ export default function DietaryScreen() {
     <SetupScreen
       section={t('setup.section.personal')}
       percent={SETUP_PROGRESS.dietary}
-      title={t('setup.dietary.title')}
-      subtitle={t('setup.dietary.subtitle')}
+      title={t(isChild ? 'setup.dietary.titleChild' : 'setup.dietary.title')}
+      subtitle={t(isChild ? 'setup.dietary.subtitleChild' : 'setup.dietary.subtitle')}
       onBack={() => router.back()}
       footer={<>
         {!diet ? <SetupNeedAnswer>{t('setup.chooseOne')}</SetupNeedAnswer> : null}
@@ -57,7 +59,7 @@ export default function DietaryScreen() {
       {DIETS.map((option) => (
         <SetupOption key={option.value} icon={option.icon} title={t(option.labelKey)} detail={t(option.detailKey)} selected={diet === option.value} onPress={() => setDiet(option.value)} />
       ))}
-      <Text accessibilityRole="header" style={styles.label}>{t('setup.dietary.disliked')}</Text>
+      <Text accessibilityRole="header" style={styles.label}>{t(isChild ? 'setup.dietary.dislikedChild' : 'setup.dietary.disliked')}</Text>
       <Text style={styles.hint}>{t('setup.dietary.dislikedHint')}</Text>
       <FoodSearch
         choices={INGREDIENT_CHOICES}

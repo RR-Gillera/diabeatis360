@@ -88,7 +88,7 @@ export function groupByDay(rows: readonly DoctorActivity[]): ActivityDay[] {
 /** Where tapping a row goes. The same places the Inbox opens, so the two screens never disagree. */
 export type ActivityTarget =
   | { screen: 'request' | 'summary' | 'chat' | 'patient'; id: string }
-  | { screen: 'profile' | 'reports' }
+  | { screen: 'profile' | 'reports' | 'wallet' }
   | null;
 
 export function activityTarget(row: DoctorActivity, patientOfBooking: ReadonlyMap<string, string>): ActivityTarget {
@@ -97,6 +97,7 @@ export function activityTarget(row: DoctorActivity, patientOfBooking: ReadonlyMa
   const { type, relatedId } = row.notice;
   if (type === 'doctor_verification') return { screen: 'profile' };
   if (type === 'report_update') return { screen: 'reports' };
+  if (type === 'wallet_update') return { screen: 'wallet' }; // D62: top up, or see the balance
   if (type === 'glucose_alert') {
     // The alert names the booking behind the patient's share (D28); open that patient's readings when it is known.
     const patientId = patientOfBooking.get(relatedId);

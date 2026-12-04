@@ -401,3 +401,42 @@ Append newest at the bottom. Format:
 - **Files:** mobile `modules/family-sms/*` (new), `app.json` (SEND_SMS), `features/family/{family-alert.ts,family-message.ts,family-message.test.mjs}` (new), `family-service.ts`, `family-contacts-form.tsx`, `features/glucose/glucose-service.ts`, `app/{glucose-result,family-contacts}.tsx`, `app/onboarding/family.tsx`, i18n `family.*`; functions `index.js` and 4 files deleted; `firestore.rules`, rules tests; docs DECISIONS D45 note, GO_LIVE A16, FIRESTORE_SCHEMA, MANUSCRIPT_CHANGES, functions README, mobile CLAUDE.md.
 - **Verified:** mobile tsc, lint, unit 292 pass / 6 skipped; Kotlin module compiled; rules 692/692; server 76 pass / 45 skipped. Not tried on a real phone.
 - **Known gaps:** needs a new APK (native code); Android only; uses the patient's load; not on Google Play. Not committed.
+
+## 2026-12-03 — Claude Code — "For my child" works on the free plan (D61)
+- **Done:** the child's account was fully built but blocked, because the guardian's ID photo needed Cloud Storage (Blaze). The photo is now shrunk (1200 px, JPEG 60%) and saved as text in a new `Guardian_Id_Photos/{childUid}` collection, in one batch with the verification and the Users copy. "For my child" no longer checks for Storage. The admin's "View ID" opens the photo in a window.
+- **Files:** mobile `features/auth/guardian-service.ts`, `features/photos/photo-rules.ts` (+ test), `app/onboarding/{account-for,guardian}.tsx`, `firebase.js`, `i18n/{en,fil}.ts`; admin `services/guardians.js`, `pages/users/GuardiansTab.jsx`; `firestore.rules`, `tests/firestore.rules.test.cjs`, `seed.cjs`; docs DECISIONS D61, FIRESTORE_SCHEMA, MANUSCRIPT_CHANGES, GO_LIVE, ROADMAP, mobile CLAUDE.md.
+- **Verified:** rules 709/709 (4 fail with the new check removed); mobile tsc, lint, unit 294 pass / 6 skipped; admin lint, 18/18, build OK. **Not run on a phone or in a browser.**
+- **Deployed 2026-12-03:** Firestore rules; admin panel (https://diabeatis360-b2ab8.web.app, also carries the uncommitted ProvidersPage credentials-button layout fix); OTA update group `72de05da-9c50-4dd8-baa0-1ff3073ea467` (channel preview, runtime 1.2.0).
+- **To do:** test the whole flow on a phone (check that the admin can read the ID name); a Filipino speaker checks the new `setup.guardian.failed` line; the team updates the manuscript (UT-005 no longer waits for Blaze). Not committed.
+
+## 2026-12-03 — Claude Code — Child's account setup says "the child", not "you" (D61 note)
+- **Done:** the team asked whether "When were you born?" meant the child or the parent (it is the child). On a child's account the birthdate, condition, allergies, activity and diet screens now say "the child" ("When was the child born?" etc.), English and Filipino; accounts "for me" unchanged.
+- **Files:** mobile `features/auth/use-child-account.ts` (new), `features/auth/food-search.tsx` (`NoAllergiesButton forChild`), `app/onboarding/{date-of-birth,condition,allergies,activity,dietary}.tsx`, `i18n/{en,fil}.ts`; DECISIONS D61 note.
+- **Verified:** mobile tsc, lint, unit 294 pass / 6 skipped. **Not run on a phone or in a browser; not yet published (needs an OTA update).**
+- **To do:** publish an OTA; a Filipino speaker checks the new `*Child` lines in `fil.ts`. Not committed.
+
+## 2026-12-03 — Claude Code — Doctors are told when they are hidden from Find a Doctor (D62)
+- **Done:** a wallet below ₱0 now shows a red "Patients can't find you right now" card on the doctor's Home (tap to top up), and the "Online" word is hidden meanwhile. The wallet server writes an Inbox notice (`wallet_update`) when the wallet crosses below ₱0 and when a top-up brings it back; it opens My Wallet. Unverified, deactivated and incomplete-profile doctors were already told.
+- **Files:** server `functions/lib/wallet.js`, `functions/test/wallet.test.js`; mobile `app/doctor/{index,notifications}.tsx`, `app/notifications.tsx`, `features/doctor/{activity-feed.ts,activity-ui.tsx,activity-feed.test.mjs}`, `features/notifications/{notification-service,notification-display}.ts`, `i18n/{en,fil}.ts`; docs DECISIONS D62, FIRESTORE_SCHEMA, MANUSCRIPT_CHANGES.
+- **Verified:** server wallet 5/5 (emulator), server suite 76 pass / 46 skipped (`functions/node_modules` installed with `npm ci` to run them); mobile tsc, lint, unit 294 pass / 6 skipped. Not run on a phone.
+- **To do:** redeploy the Vercel functions and publish an OTA update (together with the "the child" wording change, still unpublished); a Filipino speaker checks the new `doctor.notif.wallet*` and `doctor.walletHiddenCard` lines. Not committed.
+
+## 2026-12-03 — Claude Code — Patient tab bar only on the four tabs (D63)
+- **Done:** Notifications, Rewards, View Activity, Meal Details, Exercise Details and the AI suggestion screens no longer show the tab bar (they keep their back button), so every patient page now matches Language, Settings, etc. Only Home, Log, Doctors and Profile show the bar, as in the doctor app (D55).
+- **Files:** mobile `app/{notifications,rewards,activity,meal-details,exercise-details}.tsx`, `features/ai/suggestion-screen.tsx`, `features/home/home-ui.tsx` (comment); docs DECISIONS D63.
+- **Verified:** mobile tsc and lint clean. Not run on a phone or in a browser.
+- **To do:** publish with the next OTA update; check the six pages on a phone (bottom of the list not cut off). Not committed.
+
+## 2026-12-03 — Claude Code — Long announcements can be read in Recent Activity; OTA published
+- **Done:** the doctor's Recent Activity (Home preview and See all) cuts each row to 2 lines, and an admin announcement opened nothing when tapped, so a long one could never be read in full. A row with nowhere to go now expands on tap (and collapses on a second tap); rows that open a screen are unchanged. The Notifications screens already showed the full text.
+- **Files:** mobile `features/doctor/activity-ui.tsx` (`useOpenActivity` returns whether it opened a screen; `ActivityRow` expands otherwise).
+- **Verified:** mobile tsc, lint, unit 294 pass / 6 skipped; server 76 pass / 46 skipped. Not run on a phone.
+- **Deployed 2026-12-03:** OTA update group `4c032353-68c6-4883-b639-581d57d6d960` (channel preview, runtime 1.2.0). It also carries the unpublished "the child" wording (D61 note), the D62 wallet notices on the app side, and D63 (tab bar only on the four tabs).
+- **To do:** `npx vercel --prod` from `functions/` so the server writes the D62 wallet notices (not run: needs a person's go); test on a phone. Not committed.
+
+## 2026-12-03 — Claude Code — Announcements: full text in a pop-up, no 500-character limit
+- **Done:** tapping an announcement on the patient's or doctor's Notifications screen opens a pop-up with the full text (scrolls when long); the list shows the first 500 characters then "...". The admin message box lost its 500-character limit; the panel now allows up to 10,000 characters (`MESSAGE_MAX`, checked before anything is sent, because every recipient gets a copy and a Firestore batch is capped at 10 MiB), and the rules allow the same on `Announcements.message` (was 1,000).
+- **Files:** mobile `features/notifications/announcement-modal.tsx` (new), `notification-display.ts` (`announcementPreview`, + test), `app/notifications.tsx`, `app/doctor/notifications.tsx`; admin `services/announcements.js`, `pages/settings/AnnouncementsTab.jsx`; `firestore.rules`, `tests/firestore.rules.test.cjs`.
+- **Verified:** mobile tsc, lint, unit 0 failing; rules 711/711; admin lint and build OK. Not run on a phone.
+- **Deployed 2026-12-03:** Firestore rules; OTA update group `af8af8a0-ce1c-43ff-a6dd-7f17f76571fe` (channel preview, runtime 1.2.0); admin panel to **both** sites, https://diabeatis360-b2ab8.web.app and https://diabeatis360.web.app (`firebase deploy --only hosting --project web`; the team uses this second site, which had been on a Nov 26 build). The first admin deploy went out with empty Firebase settings because `diabeatis360-admin/.env` was missing; the team restored it and both sites were rebuilt and redeployed (bundle checked for the project ID before deploying).
+- **To do:** test a long announcement on a phone (patient and doctor); the team updates the manuscript (announcement message no longer limited to 500 characters). Vercel `npx vercel --prod` for D62 is still pending. Not committed.

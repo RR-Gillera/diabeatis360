@@ -21,10 +21,33 @@ export function photoDataUri(base64: string) {
   return `${PREFIX}${base64}`;
 }
 
-/** True when a photo is something the rules will accept: a JPEG data address, not empty, not too long. */
-export function isSavablePhoto(photo: string) {
-  return photo.startsWith(PREFIX) && photo.length > PREFIX.length && photo.length <= PHOTO_MAX_LENGTH
+/**
+ * True when a photo is something the rules will accept: a JPEG data address, not empty, not too long.
+ * `maxLength` is PHOTO_MAX_LENGTH for a profile photo and ID_PHOTO_MAX_LENGTH for a guardian's ID.
+ */
+export function isSavablePhoto(photo: string, maxLength: number = PHOTO_MAX_LENGTH) {
+  return photo.startsWith(PREFIX) && photo.length > PREFIX.length && photo.length <= maxLength
     && /^[A-Za-z0-9+/=]+$/.test(photo.slice(PREFIX.length));
+}
+
+// The guardian's ID photo for a child's account (DECISIONS.md D61), saved in Guardian_Id_Photos/{childUid} for the same
+// reason as profile photos: Storage needs the Blaze plan. An ID is not cropped to a square and needs more pixels than a
+// face, because the admin must be able to read the name on it. 1200 px on the long side at 60% is about 100 to 250 KB
+// of text; if a photo still comes out too long, it is made again at the smaller second size.
+
+/** The ID photo's longer side in pixels, first try and second try. */
+export const ID_PHOTO_SIZES = [{ longSide: 1200, quality: 0.6 }, { longSide: 900, quality: 0.45 }] as const;
+
+/** The longest saved ID photo text firestore.rules accepts (about 300 KB of image; Firestore's limit is 1 MB a document). */
+export const ID_PHOTO_MAX_LENGTH = 400000;
+
+/**
+ * How to shrink a width x height picture so its longer side is at most `longSide`, keeping its shape.
+ * Returns only one side, so the image manipulator keeps the aspect ratio. A picture already small enough is not enlarged.
+ */
+export function fitLongSide(width: number, height: number, longSide: number): { width: number } | { height: number } {
+  if (!width || !height) return { width: longSide }; // size unknown: assume a landscape ID card
+  return width >= height ? { width: Math.min(width, longSide) } : { height: Math.min(height, longSide) };
 }
 
 /** The centered square of a width x height picture, for photos the phone did not crop (web, some Android pickers). */

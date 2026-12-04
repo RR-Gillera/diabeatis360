@@ -14,7 +14,6 @@ import { useAuth } from '@/features/auth/auth-context';
 import { CriticalNotice } from '@/features/glucose/critical-notice';
 import { subscribeToGlucoseHistory } from '@/features/glucose/glucose-service';
 import type { GlucoseLogEntry } from '@/features/glucose/types';
-import { BottomNav } from '@/features/home/home-ui';
 import { canUseFeature } from '@/features/subscription/subscription-service';
 import { useSafeBack } from '@/hooks/use-safe-back';
 import { AiError } from '@/lib/ai';
@@ -215,14 +214,13 @@ export function SuggestionScreen<T>({ kind, title, subtitle, request, card, butt
 
         <View style={styles.pad}><AiDisclaimer /></View>
       </ScrollView>
-      <BottomNav active="home" />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { backgroundColor: Brand.colors.background, flex: 1 },
-  scroll: { paddingBottom: 140 },
+  scroll: { paddingBottom: 48 },
   pad: { paddingHorizontal: Brand.sizes.screenPadding },
   header: { alignItems: 'center', flexDirection: 'row', gap: 16, paddingBottom: 16, paddingHorizontal: Brand.sizes.screenPadding, paddingTop: 12 },
   backButton: { alignItems: 'center', backgroundColor: Brand.colors.card, borderRadius: 20, height: 40, justifyContent: 'center', width: 40 },

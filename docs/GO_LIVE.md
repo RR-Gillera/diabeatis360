@@ -5,6 +5,7 @@ This guide is split in two. **Part A works on the free Spark plan; do it now.** 
 **[PERSON]** steps need your own login or phone, and Claude never sees a key. Details of the AI functions are in `functions/README.md`.
 
 > **Update 2026-10-15 (DECISIONS D19): the AI no longer needs Blaze.** The same AI code now also runs on a free **Vercel** server (section **A7**). Once A7 is done and the app has `EXPO_PUBLIC_AI_BASE_URL`, AI meals and exercise, the label scanner and product lookup work on Spark. Only the **guardian ID photo** (Cloud Storage) still needs Blaze. The tables below describe the app **before** A7, or with no AI address set.
+> **Update 2026-12-03 (DECISIONS D61): the guardian ID photo no longer needs Blaze either.** It is saved in Firestore (`Guardian_Id_Photos`), so "For my child" and UT-005 work on Spark once the rules are deployed and the app is updated. Every mention below that the guardian photo, Storage or UT-005 needs Blaze is out of date; Part B step 1 (Storage) is no longer needed.
 > **Live since 2026-10-15:** Firestore rules, and the admin panel at https://diabeatis360-b2ab8.web.app.
 
 | Works on Spark (Part A) | Needs Blaze (Part B) |

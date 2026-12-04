@@ -11,6 +11,14 @@ export const audiences = [
   { value: 'doctor', label: 'Doctors only' },
 ]
 
+/**
+ * The longest announcement message the panel will send: 10,000 characters (about 1,500 words), far more than any real
+ * announcement needs. It isn't a limit on what admins should write. Every recipient gets their own copy of the text, and
+ * Firestore refuses a batch bigger than 10 MiB, so 400 copies × 10,000 characters (~4 MB) is a safe size.
+ * firestore.rules enforces the same number on the Announcements history.
+ */
+export const MESSAGE_MAX = 10000
+
 async function fanOut(title, message, audience) {
   const users = await getDocs(collection(db, 'Users'))
   const recipients = users.docs.filter((document) => {

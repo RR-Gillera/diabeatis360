@@ -9,6 +9,7 @@ import { useAuth } from '@/features/auth/auth-context';
 import { allergyText, NO_ALLERGIES, toggleAllergy } from '@/features/auth/health-profile';
 import { SETUP_PROGRESS, SetupNeedAnswer, SetupScreen } from '@/features/auth/setup-kit';
 import { ALLERGY_CHOICES } from '@/constants/food-words';
+import { useIsChildAccount } from '@/features/auth/use-child-account';
 import { useT } from '@/i18n/language-context';
 
 // Figma "Profile Setup Step 7", changed by the team (DECISIONS.md D40): only a search box, no chips to pick from. Typing
@@ -19,6 +20,7 @@ export default function AllergiesScreen() {
   const router = useRouter();
   const { email, uid } = useAuth();
   const { t } = useT();
+  const isChild = useIsChildAccount(); // a child's account says "the child", not "you" (D16)
   const [selected, setSelected] = useState<string[]>([]);
   const toggle = (item: string) => setSelected((current) => toggleAllergy(current, item));
 
@@ -32,11 +34,11 @@ export default function AllergiesScreen() {
     <SetupScreen
       section={t('setup.section.personal')}
       percent={SETUP_PROGRESS.allergies}
-      title={t('setup.allergies.title')}
-      subtitle={t('setup.allergies.subtitle')}
+      title={t(isChild ? 'setup.allergies.titleChild' : 'setup.allergies.title')}
+      subtitle={t(isChild ? 'setup.allergies.subtitleChild' : 'setup.allergies.subtitle')}
       onBack={() => router.back()}
       footer={<>
-        {!selected.length ? <SetupNeedAnswer>{t('setup.allergies.needAnswer')}</SetupNeedAnswer> : null}
+        {!selected.length ? <SetupNeedAnswer>{t(isChild ? 'setup.allergies.needAnswerChild' : 'setup.allergies.needAnswer')}</SetupNeedAnswer> : null}
         <AuthButton title={t('common.next')} icon="next" onPress={next} disabled={!selected.length} />
       </>}
     >
@@ -48,7 +50,7 @@ export default function AllergiesScreen() {
           onRemove={toggle}
           placeholder={t('setup.allergies.search')}
         />
-        <NoAllergiesButton selected={selected.includes(NO_ALLERGIES)} onPress={() => toggle(NO_ALLERGIES)} />
+        <NoAllergiesButton selected={selected.includes(NO_ALLERGIES)} onPress={() => toggle(NO_ALLERGIES)} forChild={isChild} />
       </View>
     </SetupScreen>
   );
