@@ -269,6 +269,16 @@ service cloud.firestore {
               && data.get('guardian_full_name', '') == getAfter(/databases/$(database)/documents/Guardian_Verifications/$(userId)).data.guardian_full_name
               && data.get('guardian_relationship', '') == getAfter(/databases/$(database)/documents/Guardian_Verifications/$(userId)).data.relationship_to_minor);
       }
+      // A child's account (D16) finishes setup only after an admin approves its guardian (D64): onboarding_completed may
+      // become true on a 'minor' account only when Guardian_Verifications says 'approved'. An account "for me" is unaffected,
+      // and so is a child's account that finished setup before D64 (its flag is already true, so this write does not change it).
+      function okSetupFinish(data, keys) {
+        return !keys.hasAny(['onboarding_completed'])
+          || data.onboarding_completed != true
+          || data.get('account_type', 'self') != 'minor'
+          || (exists(/databases/$(database)/documents/Guardian_Verifications/$(userId))
+              && get(/databases/$(database)/documents/Guardian_Verifications/$(userId)).data.get('verification_status', 'pending') == 'approved');
+      }
       // A person reads their own profile; admins manage users; a doctor reads only the profiles of patients who shared
       // them by booking that doctor (Care_Links, D22), not every patient's.
       allow read: if isUser(userId) || isAdmin() || canSeePatient(userId);
@@ -278,7 +288,8 @@ service cloud.firestore {
                     && request.resource.data.get('account_type', 'self') in ['self', 'minor']
                     && okHealth(request.resource.data, request.resource.data.keys())
                     && okPhone(request.resource.data, request.resource.data.keys())
-                    && okGuardianCopy(request.resource.data, request.resource.data.keys());
+                    && okGuardianCopy(request.resource.data, request.resource.data.keys())
+                    && okSetupFinish(request.resource.data, request.resource.data.keys());
       // Owners edit their own profile but cannot reactivate/deactivate themselves; only admins flip is_active.
       // account_type (D16) is set once — the Users doc already exists by the time onboarding chooses "For me" /
       // "For my child" (it is created earlier, at email verification), so this has to be an update, not a
@@ -289,6 +300,7 @@ service cloud.firestore {
                         && okHealth(request.resource.data, changedKeys())
                         && okPhone(request.resource.data, changedKeys())
                         && okGuardianCopy(request.resource.data, changedKeys())
+                        && okSetupFinish(request.resource.data, changedKeys())
                         && (!changedKeys().hasAny(['account_type'])
                             || (!('account_type' in resource.data) && request.resource.data.account_type in ['self', 'minor'])));
       // Accounts are deactivated, never deleted, so history (bookings, logs) stays intact.

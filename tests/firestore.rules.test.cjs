@@ -103,6 +103,12 @@ const without = (data, key) => Object.fromEntries(Object.entries(data).filter(([
     await setDoc(doc(db, 'Guardian_Verifications/pMinorApproved'), { user_id: 'pMinorApproved', guardian_full_name: 'Maria Guardian', relationship_to_minor: 'parent', verification_status: 'approved', reviewed_by: 'a1' });
     await setDoc(doc(db, 'Users/pMinorRejected'), { full_name: 'Minor Rejected', role: 'patient', is_active: true, account_type: 'minor' });
     await setDoc(doc(db, 'Guardian_Verifications/pMinorRejected'), { user_id: 'pMinorRejected', guardian_full_name: 'Old Name', relationship_to_minor: 'parent', verification_status: 'rejected', rejection_reason: 'Blurry photo' });
+    // D64: a child's account whose guardian was sent and is still waiting for the admin.
+    await setDoc(doc(db, 'Users/pMinorWaiting'), { full_name: 'Minor Waiting', role: 'patient', is_active: true, account_type: 'minor' });
+    await setDoc(doc(db, 'Guardian_Verifications/pMinorWaiting'), { user_id: 'pMinorWaiting', guardian_full_name: 'Ana Guardian', relationship_to_minor: 'parent', verification_status: 'pending' });
+    // D64: a child's account that finished setup before D64 while still pending; it keeps working.
+    await setDoc(doc(db, 'Users/pMinorOldDone'), { full_name: 'Minor Old', role: 'patient', is_active: true, account_type: 'minor', onboarding_completed: true });
+    await setDoc(doc(db, 'Guardian_Verifications/pMinorOldDone'), { user_id: 'pMinorOldDone', guardian_full_name: 'Ben Guardian', relationship_to_minor: 'parent', verification_status: 'pending' });
     await setDoc(doc(db, 'Glucose_Logs/g1'), { patient_id: 'p1', reading_mgdl: 110, context: 'before_meal' });
     // D25: a profile saved by an older app version, with the old condition label and no allergies.
     await setDoc(doc(db, 'Users/pLegacy'), { full_name: 'Legacy', role: 'patient', is_active: true, diabetes_type: 'Pre-Diabetic', allergies: '', dietary_preference: 'No Pork' });
@@ -158,6 +164,17 @@ const without = (data, key) => Object.fromEntries(Object.entries(data).filter(([
   await allow('account_type can be set once after the account already exists (the account-for screen)', updateDoc(doc(p1, 'Users/p1'), { account_type: 'self' }));
   await deny('account_type cannot be changed once it is set', updateDoc(doc(p1, 'Users/p1'), { account_type: 'minor' }));
   await deny('a minor cannot relabel themselves self to dodge guardian approval', updateDoc(doc(pMinorPending, 'Users/pMinorPending'), { account_type: 'self' }));
+
+  // ---- D64: a child's account finishes setup only after its guardian is approved
+  const finishSetup = (db, uid) => setDoc(doc(db, `Users/${uid}`), { onboarding_completed: true, role: 'patient' }, { merge: true });
+  await deny('D64: a child account with no guardian sent cannot finish setup', finishSetup(pMinorPending, 'pMinorPending'));
+  await deny('D64: a child account waiting for approval cannot finish setup', finishSetup(signedIn('pMinorWaiting').firestore(), 'pMinorWaiting'));
+  await deny('D64: a child account whose guardian was rejected cannot finish setup', finishSetup(pMinorRejected, 'pMinorRejected'));
+  await deny('D64: a new child Users doc cannot be created already finished', setDoc(doc(signedIn('pMinorFresh').firestore(), 'Users/pMinorFresh'), { full_name: 'Fresh', role: 'patient', is_active: true, account_type: 'minor', onboarding_completed: true }));
+  await allow('D64: a child account still saves setup answers while waiting', updateDoc(doc(signedIn('pMinorWaiting').firestore(), 'Users/pMinorWaiting'), { language_preference: 'English' }));
+  await allow('D64: a child account finishes setup once its guardian is approved', finishSetup(pMinorApproved, 'pMinorApproved'));
+  await allow('D64: an account "for me" finishes setup with no guardian', finishSetup(signedIn('pSelfNew').firestore(), 'pSelfNew'));
+  await allow('D64: a child account that finished before D64 keeps saving its profile', setDoc(doc(signedIn('pMinorOldDone').firestore(), 'Users/pMinorOldDone'), { onboarding_completed: true, language_preference: 'English' }, { merge: true }));
 
   // ---- Providers
   await allow('patient reads provider directory', getDocs(collection(p1, 'Providers')));

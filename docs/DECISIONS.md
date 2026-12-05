@@ -255,7 +255,7 @@ finishes the feature the manuscript always described.
    already-installed `expo-camera`) before the normal health-profile steps, which describe the CHILD. Neither
    screen has a Figma frame (docs/FIGMA_MAP.md); built to match the screens around them. The birthdate step
    checks the choice against age 18 (`constants/guardian.ts`) and offers to switch if they don't match.
-3. **While pending or rejected:** the account can do everything except book a consultation (blocked in
+3. **While pending or rejected:** *(amended by D64, 2026-12-05: a new child's account now stops at a waiting screen and cannot finish setup until approved; the rest of this point still applies to accounts that finished before D64)* the account can do everything except book a consultation (blocked in
    firestore.rules and, for a friendly message first, in `booking-service.ts`). Home shows a banner; Profile
    shows "Managed by: <guardian> (<relationship>) · <status>" with a Resubmit action after a rejection.
 4. **Admin:** a new "Guardian Verification" page (Doctor Management pattern) lists Pending / Approved /
@@ -1004,3 +1004,15 @@ Score 0–1 **Low**, 2–3 **Moderate**, 4–7 **High**. For prediabetes the lev
 **Files:** `app/{notifications,rewards,activity,meal-details,exercise-details}.tsx`, `features/ai/suggestion-screen.tsx`, comment in `features/home/home-ui.tsx`. No data or rules change.
 **Checked:** mobile `tsc` and lint clean. **Not run on a phone or in a browser.**
 **Manuscript:** no data-model change; if the manuscript's screen descriptions or storyboard show a tab bar on these pages, the team updates them.
+
+### D64 — A child's account stops after the guardian's details are sent, until an admin approves them — CLOSED 2026-12-05 (team request in session: "after the guardian has uploaded the verification it should stop there it cant complete the setup yet until its accepted"; amends D16 point 3)
+**Before:** after the guardian screen, setup went straight on to the child's birthdate, condition, allergies, activity and diet, and the account could use the whole app while verification was pending (only booking was blocked, D16 point 3).
+**Decided and built:**
+1. **New screen `app/onboarding/guardian-pending.tsx`**, opened right after the guardian's details are sent (it replaces the form, so Back does not reopen it). It listens to `Guardian_Verifications/{uid}` and changes by itself: *pending* shows "Waiting for approval" with the child, guardian and relationship that were sent, and Sign out; *rejected* shows the admin's reason and "Update details and resubmit" (the guardian screen in resubmit mode, which comes back here); *approved* shows "Guardian approved" and Continue, to the birthdate step. Built to match the doctor's "Verification in progress" (D9); no Figma frame.
+2. **Resuming setup** (`onboarding-steps.ts`, D25): a child's account with a verification that is not approved always resumes at this screen, even if every other answer is given. Signing in again lands there too.
+3. **The server enforces it:** `firestore.rules` `okSetupFinish` refuses `onboarding_completed: true` on a `minor` account unless its verification is `approved`. `completeOnboarding` checks first (`GUARDIAN_NOT_APPROVED`) so the phone never marks setup finished when the server will not; the Dietary screen then sends the person back to the waiting screen.
+4. **Not changed:** an account "for me"; a child's account that finished setup before D64 keeps working (its flag is already true, so the rule does not apply), and the Home banner, Profile status and booking block of D16 still cover it. The admin's Guardians tab is unchanged; approving there is what opens the rest of setup.
+**Files:** mobile `app/onboarding/{guardian-pending (new),guardian,dietary}.tsx`, `features/auth/{onboarding.tsx,onboarding-steps.ts,onboarding-steps.test.mjs}`, `i18n/{en,fil}.ts`; `firestore.rules`; `tests/firestore.rules.test.cjs` (+8 cases).
+**Checked (2026-12-05):** mobile `tsc` and lint clean, unit tests 296 pass / 0 fail; rules tests 719/719. Not run on a phone.
+**Deploy:** `firebase deploy --only firestore:rules` and an OTA update, **together**. Rules first with an old app: a waiting child's account gets a save error at Complete Setup instead of finishing. App first with old rules: works, only without the server check.
+**Manuscript needs editing:** UT-005 (Pediatric Account Setup): the expected result becomes "setup waits for admin approval of the guardian, then continues"; the Scope & Limitations / pediatric description and the onboarding flow (activity diagram or storyboard) gain the waiting step.
