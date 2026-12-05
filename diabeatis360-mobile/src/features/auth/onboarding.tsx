@@ -46,12 +46,29 @@ export async function hasCompletedOnboarding(email: string, uid?: string | null)
         const provider = await getDoc(doc(db, 'Providers', uid));
         if (provider.exists()) return true;
       }
+      // Firestore answered and says "not finished": that is the answer. The phone's flag is kept by EMAIL, so it can
+      // belong to an earlier account with the same address (deleted, then signed up again with Google) and would skip
+      // the new account's whole setup, allergies included.
+      return false;
     } catch {
       // Offline or permission trouble — fall through to the local flag rather
       // than locking a legitimate user out of their own account.
     }
   }
   return (await AsyncStorage.getItem(`diabeatis360:onboarding:${email.trim().toLowerCase()}`)) === 'complete';
+}
+
+/**
+ * Forgets every onboarding answer this phone kept for an email address. Called when Firebase has just CREATED an
+ * account: a brand-new account has answered nothing, so anything kept under its email is from an earlier account.
+ */
+export async function clearLocalOnboarding(email: string) {
+  const address = email.trim().toLowerCase();
+  if (!address) return;
+  const done = `diabeatis360:onboarding:${address}`;
+  const keys = (await AsyncStorage.getAllKeys()).filter((key) =>
+    key === done || key.startsWith(`${done}:`) || key === `diabeatis360:profile:${address}`);
+  if (keys.length > 0) await AsyncStorage.multiRemove(keys);
 }
 
 /**

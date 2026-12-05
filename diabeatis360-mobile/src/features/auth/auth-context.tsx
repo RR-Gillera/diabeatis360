@@ -13,7 +13,7 @@ import {
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 
 import { auth, db } from '@/firebase';
-import { hasCompletedOnboarding, onboardingStartPath } from './onboarding';
+import { clearLocalOnboarding, hasCompletedOnboarding, onboardingStartPath } from './onboarding';
 import { clearSocialSessions, getSocialToken } from './social-login';
 import { signInWithSocialToken } from './social-service';
 import type { SocialProvider } from './social-types';
@@ -201,7 +201,10 @@ export function AuthProvider({ children }: PropsWithChildren) {
 
   const signInWithProvider = async (provider: SocialProvider): Promise<SocialSignInResult> => {
     const social = await getSocialToken(provider); // Google's or Facebook's own screen
-    const { user, verificationEmailSent } = await signInWithSocialToken(social); // Firebase login, and "must have an email"
+    const { user, isNewUser, verificationEmailSent } = await signInWithSocialToken(social); // Firebase login, and "must have an email"
+    // A login Firebase has just created has answered no onboarding question: drop any answers this phone kept for the
+    // same email from an earlier account, or that old account's setup would be reused.
+    if (isNewUser) await clearLocalOnboarding(user.email ?? '');
     const next = await sessionFor(user); // the same step every login ends with
     if (next === 'deactivated') throw Object.assign(new Error('Account deactivated'), { code: 'app/account-deactivated' });
     setSession(next);
@@ -211,6 +214,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
   const signUp = async (fullName: string, email: string, password: string) => {
     const credentials = await createUserWithEmailAndPassword(auth, email.trim(), password);
     await updateProfile(credentials.user, { displayName: fullName.trim() });
+    await clearLocalOnboarding(credentials.user.email ?? ''); // new account: see signInWithProvider
     const next = await sessionFor(credentials.user); // a new account is never confirmed yet: no Firestore is read
     if (next !== 'deactivated') setSession(next);
     // The account exists even if the email cannot go out right now (offline, a Firebase limit): the next screen then

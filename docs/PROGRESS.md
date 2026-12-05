@@ -446,3 +446,9 @@ Append newest at the bottom. Format:
 - **Files:** mobile `app/onboarding/guardian-pending.tsx` (new), `app/onboarding/{guardian,dietary}.tsx`, `features/auth/{onboarding.tsx,onboarding-steps.ts,onboarding-steps.test.mjs}`, `i18n/{en,fil}.ts`; `firestore.rules`, `tests/firestore.rules.test.cjs`; `docs/DECISIONS.md` (D64).
 - **Verified (later the same day):** mobile tsc and lint clean, unit 296 pass / 0 fail; rules 719/719. Not run on a phone.
 - **To do:** run the four checks; test on a phone (sign up "For my child" → wait → approve in the admin Guardians tab → Continue; also reject → resubmit); deploy rules and OTA together; team updates UT-005 in the manuscript. Not committed.
+
+## 2026-12-05 — Claude Code — Fix: a new Google account skipped setup and went straight to "Create your PIN"
+- **Bug:** signing in with Google on the Login screen with an address used before on the same phone (the old account deleted) skipped onboarding: `hasCompletedOnboarding` fell back to the phone's "setup complete" flag, which is stored by EMAIL, even when Firestore had answered "not finished". The PIN gate then asked for a PIN on an account with no health profile or allergies.
+- **Fix:** Firestore's answer is final when it can be read (the phone's flag only when offline); when Firebase has just created an account (Google/Facebook `isNewUser`, email sign-up) the phone's old onboarding answers for that email are cleared (`clearLocalOnboarding`).
+- **Files:** mobile `features/auth/{onboarding.tsx,auth-context.tsx}`. No data, rules or manuscript change.
+- **Verified:** mobile tsc and lint clean, unit 296 pass / 0 fail. Not run on a phone: delete the test account in Firebase Auth + its `Users` doc, then sign in with Google again → Language screen, not the PIN.
