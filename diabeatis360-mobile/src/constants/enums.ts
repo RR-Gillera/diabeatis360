@@ -15,7 +15,8 @@ type Labels<T extends string> = Record<T, Record<Language, string>>;
 export const BOOKING_STATUSES = ['pending', 'confirmed', 'completed', 'declined', 'cancelled'] as const;
 export type BookingStatus = (typeof BOOKING_STATUSES)[number];
 
-export const PAYMENT_STATUSES = ['unpaid', 'paid', 'onsite'] as const;
+// 'refunded' (D66): the booking was paid online (demo) and then cancelled by either side; no real money moves.
+export const PAYMENT_STATUSES = ['unpaid', 'paid', 'onsite', 'refunded'] as const;
 export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
 
 export const MEAL_CONTEXTS = ['before_meal', 'after_meal'] as const;
@@ -94,6 +95,7 @@ export const ENUM_LABELS = {
     unpaid: { en: 'Unpaid', fil: 'Hindi pa bayad' },
     paid: { en: 'Paid', fil: 'Bayad na' },
     onsite: { en: 'Pay on-site', fil: 'Bayad sa klinika' },
+    refunded: { en: 'Refunded (demo)', fil: 'Ibinalik ang bayad (demo)' },
   } satisfies Labels<PaymentStatus>,
   mealContext: {
     before_meal: { en: 'Before Meal', fil: 'Bago kumain' },

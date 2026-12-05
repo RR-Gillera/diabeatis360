@@ -430,12 +430,63 @@ const without = (data, key) => Object.fromEntries(Object.entries(data).filter(([
   })());
   await allow('d1 adds a summary afterwards', setDoc(doc(d1, 'Consultation_Notes/bDone'), note('bDone', 'p1', 'd1', { summary: 'Late summary.' })));
   await deny('p1 writes a summary note', setDoc(doc(p1, 'Consultation_Notes/bDone'), note('bDone', 'p1', 'p1', { summary: 'I wrote this' })));
-  await allow('p1 cancels own pending booking (booking and slot in one write)', (async () => {
+  // ---- D66: cancelling, by the patient (pending or accepted) or the doctor (accepted), always with a reason
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await seedBooking(db, 'cxPending', { patient_id: 'p1', provider_id: 'd1', status: 'pending', payment_status: 'unpaid', fee: 500 }, 400);
+    await seedBooking(db, 'cxPaid', { patient_id: 'p1', provider_id: 'd1', status: 'confirmed', payment_status: 'paid', payment_method: 'GCash', queue_number: 1, fee: 500 }, 401);
+    await seedBooking(db, 'cxUnpaid', { patient_id: 'p1', provider_id: 'd1', status: 'confirmed', payment_status: 'unpaid', queue_number: 2, fee: 500 }, 402);
+    await seedBooking(db, 'cxActive', { patient_id: 'p1', provider_id: 'd1', status: 'confirmed', payment_status: 'paid', consultation_status: 'active', fee: 500 }, 403);
+    await seedBooking(db, 'cxDocPaid', { patient_id: 'p1', provider_id: 'd1', status: 'confirmed', payment_status: 'paid', queue_number: 1, fee: 500 }, 404);
+    await seedBooking(db, 'cxDocPending', { patient_id: 'p1', provider_id: 'd1', status: 'pending', payment_status: 'unpaid', fee: 500 }, 405);
+    await seedBooking(db, 'cxOnsite', { patient_id: 'p1', provider_id: 'd1', status: 'confirmed', payment_status: 'onsite', payment_method: 'Pay On-Site', fee: 500 }, 406);
+    await seedBooking(db, 'cxDone', { patient_id: 'p1', provider_id: 'd1', status: 'completed', payment_status: 'paid', consultation_status: 'ended', fee: 500 }, 407);
+  });
+  // The cancel write the app makes: the booking (with the given changes) and its freed slot in ONE batch.
+  const cancelBy = (db, id, n, by, changes = {}, { freeSlot = true } = {}) => {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'Bookings', id), { status: 'cancelled', queue_number: null, cancelled_by: by, cancel_reason: 'Schedule conflict', cancelled_at: serverTimestamp(), ...changes });
+    if (freeSlot) batch.update(doc(db, `Booked_Slots/${slotIdOf('d1', slotTime(n))}`), { active: false });
+    return batch.commit();
+  };
+  await deny('D66: p1 cancels without a reason', cancelBy(p1, 'cxPending', 400, 'patient', { cancel_reason: '' }));
+  await deny('D66: p1 cancels with a reason of only spaces', cancelBy(p1, 'cxPending', 400, 'patient', { cancel_reason: '    ' }));
+  await deny('D66: p1 cancels with a reason over 500 characters', cancelBy(p1, 'cxPending', 400, 'patient', { cancel_reason: 'a'.repeat(501) }));
+  await deny('D66: p1 cancels pretending the doctor cancelled', cancelBy(p1, 'cxPending', 400, 'doctor'));
+  await deny('D66: p1 cancels with a made-up time', cancelBy(p1, 'cxPending', 400, 'patient', { cancelled_at: Timestamp.fromMillis(0) }));
+  await deny('D66: p1 cancels WITHOUT freeing the slot', cancelBy(p1, 'cxPending', 400, 'patient', {}, { freeSlot: false }));
+  await deny('D66: p1 cancels the old way (no reason, as before D66)', (async () => {
     const batch = writeBatch(p1);
-    batch.update(doc(p1, 'Bookings/bPending'), { status: 'cancelled', queue_number: null });
-    batch.update(doc(p1, `Booked_Slots/${slotIdOf('d1', slotTime(1))}`), { active: false });
+    batch.update(doc(p1, 'Bookings/cxPending'), { status: 'cancelled', queue_number: null });
+    batch.update(doc(p1, `Booked_Slots/${slotIdOf('d1', slotTime(400))}`), { active: false });
     return batch.commit();
   })());
+  await deny('p2 (stranger) cancels p1 booking', cancelBy(p2, 'cxPending', 400, 'patient'));
+  await allow('D66: p1 cancels own PENDING request with a reason (booking and slot in one write)', cancelBy(p1, 'cxPending', 400, 'patient', { cancel_reason: 'Doctor took too long to respond' }));
+  await deny('D66: p1 cancels a PAID booking but keeps it "paid" (must become refunded)', cancelBy(p1, 'cxPaid', 401, 'patient'));
+  await allow('D66: p1 cancels an accepted PAID booking: payment becomes refunded', cancelBy(p1, 'cxPaid', 401, 'patient', { payment_status: 'refunded' }));
+  await deny('D66: p1 marks an UNPAID booking refunded while cancelling', cancelBy(p1, 'cxUnpaid', 402, 'patient', { payment_status: 'refunded' }));
+  await allow('D66: p1 cancels an accepted UNPAID booking (payment stays unpaid)', cancelBy(p1, 'cxUnpaid', 402, 'patient'));
+  await deny('D66: p1 cancels a consultation that has already started', cancelBy(p1, 'cxActive', 403, 'patient', { payment_status: 'refunded' }));
+  await deny('D66: p1 cancels a completed consultation', cancelBy(p1, 'cxDone', 407, 'patient', { payment_status: 'refunded' }));
+  await deny('D66: d1 cancels an accepted booking with no reason', cancelBy(d1, 'cxDocPaid', 404, 'doctor', { cancel_reason: '', payment_status: 'refunded' }));
+  await deny('D66: d1 cancels through the old doctor branch (status only, no reason)', (async () => {
+    const batch = writeBatch(d1);
+    batch.update(doc(d1, 'Bookings/cxDocPaid'), { status: 'cancelled', queue_number: null });
+    batch.update(doc(d1, `Booked_Slots/${slotIdOf('d1', slotTime(404))}`), { active: false });
+    return batch.commit();
+  })());
+  await deny('D66: d1 cancels as if the patient did', cancelBy(d1, 'cxDocPaid', 404, 'patient', { payment_status: 'refunded' }));
+  await deny('D66: d2 (another doctor) cancels d1 booking', cancelBy(d2, 'cxDocPaid', 404, 'doctor', { payment_status: 'refunded' }));
+  await deny('D66: d1 "cancels" a PENDING request (that is a decline)', cancelBy(d1, 'cxDocPending', 405, 'doctor'));
+  await allow('D66: d1 cancels an accepted paid booking with a reason; payment refunded', cancelBy(d1, 'cxDocPaid', 404, 'doctor', { cancel_reason: 'Emergency at the clinic', payment_status: 'refunded' }));
+  await allow('D66: d1 cancels an accepted on-site booking (payment stays onsite)', (async () => {
+    const batch = writeBatch(d1);
+    batch.update(doc(d1, 'Bookings/cxOnsite'), { status: 'cancelled', queue_number: null, cancelled_by: 'doctor', cancel_reason: 'Patient needs in-person care', cancelled_at: serverTimestamp() });
+    batch.update(doc(d1, `Booked_Slots/${slotIdOf('d1', slotTime(406))}`), { active: false });
+    return batch.commit();
+  })());
+  await allow('D66: d1 notifies the patient of the cancellation (tagged with the booking)', addDoc(collection(d1, 'Notifications'), { user_id: 'p1', notification_type: 'booking_update', message: 'Cancelled', severity: 'info', is_read: false, related_id: 'cxDocPaid' }));
   await deny('p1 cancels a booking WITHOUT freeing its slot', updateDoc(doc(p1, 'Bookings/bPendingB'), { status: 'cancelled', queue_number: null }));
   await deny('d1 declines a booking WITHOUT freeing its slot', decline(d1, 'bPendingB', { n: 2, skip: ['slot'] }));
   await deny('delete booking', deleteDoc(doc(p1, 'Bookings/bDone')));

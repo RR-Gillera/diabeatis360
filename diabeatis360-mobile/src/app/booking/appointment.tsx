@@ -4,7 +4,9 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 
 import { bookingReference } from '@/features/booking/booking-reference';
 import { BookingHeader, bookingColors, formatApptDate, formatApptTime, formatFee, paymentMethodLabel, providerName, styles as ui } from '@/features/booking/booking-ui';
-import { subscribeToBooking } from '@/features/booking/booking-service';
+import { cancelBooking, subscribeToBooking } from '@/features/booking/booking-service';
+import { canCancel } from '@/features/booking/cancel-rules';
+import { CancelButton, CancelledInfo, CancelSheet } from '@/features/booking/cancel-sheet';
 import type { AppointmentHistoryEntry, BookingStatus, PaymentStatus } from '@/features/booking/types';
 import { useSafeBack } from '@/hooks/use-safe-back';
 import { isChatAvailable } from '@/constants/enums';
@@ -25,6 +27,7 @@ const paymentCopy: Record<PaymentStatus, { label: MessageKey; color: string }> =
   unpaid: { label: 'appt.payment.unpaid', color: '#B45309' },
   paid: { label: 'appt.payment.paid', color: bookingColors.green },
   onsite: { label: 'appt.payment.onsite', color: bookingColors.green },
+  refunded: { label: 'appt.payment.refunded', color: '#475569' },
 };
 
 export default function AppointmentScreen() {
@@ -35,6 +38,23 @@ export default function AppointmentScreen() {
   const [entry, setEntry] = useState<AppointmentHistoryEntry | null>(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
+  // D66: the patient's "Cancel booking" sheet.
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState('');
+
+  const cancel = async (reason: string) => {
+    if (!entry || cancelling) return;
+    setCancelling(true); setCancelError('');
+    try {
+      await cancelBooking(entry.id, 'patient', reason);
+      setCancelOpen(false); // the booking updates live on this screen: it now shows "Cancelled by you" and the reason
+    } catch {
+      setCancelError(t('cancel.failed'));
+    } finally {
+      setCancelling(false);
+    }
+  };
 
   useEffect(() => {
     if (!id) return;
@@ -104,12 +124,28 @@ export default function AppointmentScreen() {
               <Text style={styles.waitingNote}>{t('appt.waiting')}</Text>
             ) : null}
 
+            {entry.status === 'cancelled' ? (
+              <CancelledInfo viewer="patient" cancelledBy={entry.cancelledBy} reason={entry.cancelReason} refunded={entry.paymentStatus === 'refunded'} />
+            ) : null}
+
+            {/* D66: while the doctor has not answered, or after they accepted, until the consultation starts. */}
+            {canCancel(entry, 'patient') ? <CancelButton by="patient" onPress={() => { setCancelError(''); setCancelOpen(true); }} /> : null}
+
             <Text style={styles.reference} selectable>{t('appt.bookingId', { id: bookingReference(entry.id) })}</Text>
           </View>
         ) : (
           <Text style={styles.empty}>{t('appt.unavailable')}</Text>
         )}
       </View>
+      <CancelSheet
+        visible={cancelOpen}
+        by="patient"
+        paid={entry?.paymentStatus === 'paid'}
+        working={cancelling}
+        error={cancelError}
+        onConfirm={cancel}
+        onClose={() => setCancelOpen(false)}
+      />
     </View>
   );
 }

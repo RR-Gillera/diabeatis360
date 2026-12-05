@@ -27,8 +27,8 @@ Old routes (`/doctors`, `/guardians`, `/points`, `/plans`, `/subscribers`, `/pro
 `/announcements`, `/reports`, `/account`) redirect to the matching tab.
 
 Left out on purpose (decided 2026-09-29): the Figma **Reminders** tab (reminders are scheduled on each
-patient's phone), announcement **scheduled publish date** and **templates**, and the Figma **Failed/Refunded**
-payment chips (the app only records `unpaid`/`paid`/`onsite`, payment is mocked).
+patient's phone), announcement **scheduled publish date** and **templates**, and the Figma **Failed**
+payment chip (the app records `unpaid`/`paid`/`onsite`, plus `refunded` when a paid booking is cancelled, D66; payment is mocked).
 
 ## Stack (from package.json)
 - React 19 + Vite 8, plain `.jsx` (not TypeScript), Firebase JS SDK 12, `react-router-dom` 7,

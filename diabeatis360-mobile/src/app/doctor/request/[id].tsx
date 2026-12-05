@@ -7,7 +7,9 @@ import { SymbolView } from 'expo-symbols';
 
 import { Brand } from '@/constants/theme';
 import { bookingReference } from '@/features/booking/booking-reference';
-import { DECLINE_REASON_LIMIT, subscribeToBooking, updateBookingStatus } from '@/features/booking/booking-service';
+import { cancelBooking, DECLINE_REASON_LIMIT, subscribeToBooking, updateBookingStatus } from '@/features/booking/booking-service';
+import { canCancel } from '@/features/booking/cancel-rules';
+import { CancelButton, CancelledInfo, CancelSheet } from '@/features/booking/cancel-sheet';
 import { formatApptDate, formatApptTime, formatFee } from '@/features/booking/booking-ui';
 import type { AppointmentHistoryEntry } from '@/features/booking/types';
 import { subscribeToPatientProfile } from '@/features/doctor/doctor-service';
@@ -38,6 +40,10 @@ export default function RequestDetailsScreen() {
   const [error, setError] = useState('');
   const [loadFailed, setLoadFailed] = useState(false);
   const [readingCount, setReadingCount] = useState<number | null>(null);
+  // D66: the doctor can cancel an accepted booking (with a reason) until the consultation starts.
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState('');
 
   useEffect(() => {
     if (!id) return;
@@ -65,6 +71,19 @@ export default function RequestDetailsScreen() {
       setError(t('doctor.request.saveFailed'));
     } finally {
       setWorking(null);
+    }
+  };
+
+  const cancel = async (cancelReason: string) => {
+    if (!id || cancelling) return;
+    setCancelling(true); setCancelError('');
+    try {
+      await cancelBooking(id, 'doctor', cancelReason);
+      setCancelOpen(false); // this screen follows the booking live, so it now shows "Cancelled by you" and the reason
+    } catch {
+      setCancelError(t('cancel.failed'));
+    } finally {
+      setCancelling(false);
     }
   };
 
@@ -132,7 +151,13 @@ export default function RequestDetailsScreen() {
                 </Pressable>
               </>
             ) : (
-              <Text style={styles.decided}>{t('doctor.request.already', { status: booking.status === 'confirmed' ? t('doctor.req.tab.accepted').toLowerCase() : label('bookingStatus', booking.status).toLowerCase() })}</Text>
+              <>
+                {booking.status === 'cancelled' ? (
+                  <CancelledInfo viewer="doctor" cancelledBy={booking.cancelledBy} reason={booking.cancelReason} refunded={booking.paymentStatus === 'refunded'} />
+                ) : null}
+                <Text style={styles.decided}>{t('doctor.request.already', { status: booking.status === 'confirmed' ? t('doctor.req.tab.accepted').toLowerCase() : label('bookingStatus', booking.status).toLowerCase() })}</Text>
+                {canCancel(booking, 'doctor') ? <CancelButton by="doctor" onPress={() => { setCancelError(''); setCancelOpen(true); }} /> : null}
+              </>
             )}
           </>
         ) : null}
@@ -164,6 +189,16 @@ export default function RequestDetailsScreen() {
           </View>
         </KeyboardSafeView>
       </Modal>
+
+      <CancelSheet
+        visible={cancelOpen}
+        by="doctor"
+        paid={booking?.paymentStatus === 'paid'}
+        working={cancelling}
+        error={cancelError}
+        onConfirm={cancel}
+        onClose={() => setCancelOpen(false)}
+      />
     </View>
   );
 }

@@ -10,7 +10,7 @@ import { printReceipt } from '../../lib/receipt'
 
 // Payment status as the admin sees it. The app only records unpaid / paid / onsite (payment is mocked), so the
 // Figma "Failed" and "Refunded" chips do not exist in our data. A declined or cancelled booking shows as such instead.
-const paymentTone = { paid: 'success', unpaid: 'warning', onsite: 'neutral' }
+const paymentTone = { paid: 'success', unpaid: 'warning', onsite: 'neutral', refunded: 'neutral' }
 
 function statusOf(booking) {
   if (['declined', 'cancelled'].includes(booking.status)) return { label: bookingStatusLabels[booking.status], tone: 'danger' }
