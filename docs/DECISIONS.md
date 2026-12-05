@@ -1016,3 +1016,16 @@ Score 0–1 **Low**, 2–3 **Moderate**, 4–7 **High**. For prediabetes the lev
 **Checked (2026-12-05):** mobile `tsc` and lint clean, unit tests 296 pass / 0 fail; rules tests 719/719. Not run on a phone.
 **Deploy:** `firebase deploy --only firestore:rules` and an OTA update, **together**. Rules first with an old app: a waiting child's account gets a save error at Complete Setup instead of finishing. App first with old rules: works, only without the server check.
 **Manuscript needs editing:** UT-005 (Pediatric Account Setup): the expected result becomes "setup waits for admin approval of the guardian, then continues"; the Scope & Limitations / pediatric description and the onboarding flow (activity diagram or storyboard) gain the waiting step.
+
+### D65 — A nutrient the scanner could not read is shown as "—", never as 0 — CLOSED 2026-12-05 (team bug report in session: a Pee Wee Sizzling BBQ label showed 0 kcal, 0 g carbs and 0 mg sodium; the label says 142 kcal, 20 g, 390 mg)
+**Cause:** the Gemini answer format made every nutrient optional, and `cleanLabel` turned anything missing into 0. Gemini skipped three values on this label (units in the row names, a "% REI/RNI" column beside the amounts, a "Calories per gram" footnote), and the app showed a confident 0. A wrong "0 g carbohydrate" is a safety problem in a diabetes app. Mallow Bombs read correctly, so the pipeline itself works.
+**Decided and built:**
+1. **Gemini must answer every nutrient**, but may answer `null` ("not on the label / could not read it"). `propertyOrdering` makes it read product → serving size → nutrients in label order before it judges; without it Gemini writes fields alphabetically (alternatives and calories first).
+2. **The prompt names the label's own words**: amounts from the per-serving column, the unit may be in the row name, ignore the % column and footnotes, Energy/kJ ÷ 4.184, salt g × 400 = sodium mg, per-100 g converted to a serving, 0 only when 0 is printed, never guess.
+3. **`cleanLabel` keeps null as null** (`nutrient()` in prompts.js); a number written as text ("390 mg") is still read. The server logs which nutrients were not read (names only, no product or person).
+4. **The scan result shows "—"** for an unread value (no unit), an empty calorie ring, and one line explaining "—" and to check the package.
+**Data:** `Nutrition_Scans.analysis.{calories,carbs_g,sugar_g,fiber_g,protein_g,sodium_mg}` may now be `null`. Scans saved before D65 keep their 0s. Nothing else reads these fields (the alternatives screen reads only `alternatives`; the admin panel none).
+**Files:** `functions/lib/{prompts.js,handlers.js}`, `functions/test/prompts.test.js` (+3 tests, one with this label's values); mobile `features/ai/types.ts`, `features/scanner/scan-result.tsx`, `i18n/{en,fil}.ts`.
+**Checked:** functions tests 0 failing; mobile tsc, lint, unit tests 0 failing. Not yet run against real Gemini or on a phone.
+**Deploy:** Vercel (`functions/`) and an OTA update, in either order (old app + new server shows a blank instead of 0; new app + old server behaves as before). No rules, APK or admin change.
+**Manuscript needs editing:** the data dictionary for Nutrition_Scans (nutrient fields may be null = not read) and the scanner test case's expected result (an unreadable value shows "—").

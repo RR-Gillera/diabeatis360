@@ -13,7 +13,7 @@ const { assessRisk } = require('./risk')
 const { reserveSlot } = require('./usage')
 const {
   buildLabelPrompt, buildRecommendationPrompt, buildRiskPrompt, cleanExercises, cleanLabel, cleanMeals, cleanRiskAdvice,
-  diabetesTypeOf, dislikedIngredients, exerciseSchema, labelSchema, mealSchema, parseAllergens, containsAllergen, riskSchema,
+  diabetesTypeOf, dislikedIngredients, exerciseSchema, labelSchema, LABEL_NUTRIENTS, mealSchema, parseAllergens, containsAllergen, riskSchema,
 } = require('./prompts')
 
 const CRITICAL_MESSAGE =
@@ -142,6 +142,11 @@ async function analyzeLabel({ db, uid, image, callAi, now = new Date() }) {
         remaining: remainingFor(premium, slot.limit, slot.used - 1),
       }
     }
+
+    // A nutrient the label did not show (or Gemini could not read) is null (D65). Logged by name only, so the team can
+    // see in the server logs how often it happens; no product, photo or person is logged.
+    const missing = LABEL_NUTRIENTS.filter((key) => result[key] === null)
+    if (missing.length) console.warn(`analyzeLabel: not read from the label: ${missing.join(', ')}`)
 
     const saved = await db.collection('Nutrition_Scans').add({
       user_id: uid,

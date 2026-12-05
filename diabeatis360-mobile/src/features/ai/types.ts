@@ -50,12 +50,13 @@ export type LabelAnalysis =
       product_name: string;
       brand: string;
       serving_size: string;
-      calories: number;
-      carbs_g: number;
-      sugar_g: number;
-      fiber_g: number;
-      protein_g: number;
-      sodium_mg: number;
+      // Per serving. null = not on the label or could not be read (D65); scans before D65 have 0 instead.
+      calories: number | null;
+      carbs_g: number | null;
+      sugar_g: number | null;
+      fiber_g: number | null;
+      protein_g: number | null;
+      sodium_mg: number | null;
       health_rating: 'suitable' | 'caution' | 'unsuitable';
       insight: string;
       allergen_warnings: string[];

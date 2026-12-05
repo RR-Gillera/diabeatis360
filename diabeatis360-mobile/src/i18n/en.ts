@@ -564,6 +564,7 @@ export const en = {
   'scan.allergyLine': 'Contains {allergen}, which is on your allergy list.',
   'scan.totalCarbs': 'Total Carbohydrates',
   'scan.sodium': 'Sodium',
+  'scan.notRead': '— means the scanner could not read that value from the label. Check the package, or scan again closer and without glare.',
   'scan.aiInsight': 'AI Personalized Insight',
   'scan.viewAlternatives': 'View Healthier Alternatives',
   'scan.another': 'Scan Another Product',

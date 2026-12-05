@@ -5,7 +5,7 @@ const { test } = require('node:test')
 
 const {
   buildLabelPrompt, buildRecommendationPrompt, cleanExercises, cleanLabel, cleanMeals, containsAllergen, dislikedIngredients, mealPhotoFor, mealSchema, parseAllergens,
-  SYSTEM_RULES, TYPE_GUIDANCE,
+  LABEL_NUTRIENTS, labelSchema, SYSTEM_RULES, TYPE_GUIDANCE,
 } = require('../lib/prompts')
 const { MEAL_PHOTO_KEYS } = require('../lib/meal-photos')
 
@@ -109,6 +109,44 @@ test('cleanLabel: an invalid rating falls back to caution', () => {
   const result = cleanLabel({ readable: true, product_name: 'X', health_rating: 'great' }, [])
   assert.equal(result.health_rating, 'caution')
   assert.equal(result.product_name, 'X')
+})
+
+// ---- D65: a nutrient that was not read is null, never a made-up 0
+test('cleanLabel: a nutrient that is missing or unreadable stays null; a printed 0 stays 0', () => {
+  // The Pee Wee label (2026-12-05): calories, carbs and sodium came back missing and were shown as 0.
+  const result = cleanLabel({
+    readable: true, product_name: 'Pee Wee Sizzling BBQ', calories: null, carbs_g: undefined, fiber_g: 0, sugar_g: 4, protein_g: 2,
+    sodium_mg: 'not shown', health_rating: 'caution', insight: 'x',
+  }, [])
+  assert.equal(result.calories, null)
+  assert.equal(result.carbs_g, null)
+  assert.equal(result.sodium_mg, null)
+  assert.equal(result.fiber_g, 0, 'the label prints 0 g fiber: a real 0')
+  assert.equal(result.sugar_g, 4)
+  assert.equal(result.protein_g, 2)
+})
+
+test('cleanLabel: a nutrient written as text is still read; a negative one is dropped', () => {
+  const result = cleanLabel({ readable: true, product_name: 'X', calories: '142', sodium_mg: '390 mg', carbs_g: '1,200', fiber_g: -1 }, [])
+  assert.equal(result.calories, 142)
+  assert.equal(result.sodium_mg, 390)
+  assert.equal(result.carbs_g, 500, 'still clamped to the maximum')
+  assert.equal(result.fiber_g, null)
+})
+
+test('the label schema makes Gemini answer every nutrient (null allowed) and read the label before judging it', () => {
+  for (const key of LABEL_NUTRIENTS) {
+    assert.ok(labelSchema.required.includes(key), `${key} required`)
+    assert.equal(labelSchema.properties[key].nullable, true, `${key} nullable`)
+  }
+  const order = labelSchema.propertyOrdering
+  assert.deepEqual([...order].sort(), Object.keys(labelSchema.properties).sort(), 'every property is ordered')
+  assert.ok(order.indexOf('calories') > order.indexOf('product_name'))
+  assert.ok(order.indexOf('health_rating') > order.indexOf('protein_g'))
+  const { user } = buildLabelPrompt({ profile: {} })
+  assert.match(user, /Sodium \(mg\)/)
+  assert.match(user, /set it to null/)
+  assert.match(user, /kJ/)
 })
 
 test('the label prompt asks for a personalised judgement and Filipino swaps', () => {

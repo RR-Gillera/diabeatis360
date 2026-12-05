@@ -131,6 +131,16 @@ function buildRecommendationPrompt({ kind, profile, reading, foods }) {
   }
 }
 
+// How to read the numbers (D65). Philippine labels vary: the unit is often in the row name ("Sodium (mg) | 390"), a
+// "% REI/RNI" or "% Daily Value" column sits next to the amounts, and some print only per 100 g or energy in kJ. A
+// Pee Wee label read this way came back with calories, carbs and sodium missing, which the app used to show as 0.
+const LABEL_READING_RULES = [
+  'Reading the numbers: take each amount from the "Amount per serving" column. The unit is often written in the row name, for example "Sodium (mg)  390" means 390 mg. Ignore the "% Daily Value", "% RENI" or "% REI/RNI" column and footnotes such as "Calories per gram: Fat 9 Carb 4 Protein 4".',
+  'calories = "Calories" or "Energy" in kcal (if only kJ is printed, divide by 4.184). carbs_g = "Total Carbohydrate(s)". fiber_g = "Dietary Fiber" or "Fibre". sugar_g = "Sugar(s)" or "Total Sugar". protein_g = "Protein". sodium_mg = "Sodium" in mg (if only salt in g is printed, multiply it by 400).',
+  'If the label prints only per-100 g amounts, convert them to one serving using the serving size.',
+  'Write 0 only when the label prints 0. If a nutrient is not printed or you cannot read it, set it to null. Never guess a number.',
+]
+
 function buildLabelPrompt({ profile }) {
   const language = LANGUAGE_NAMES[profile.language_preference] ?? 'English'
   return {
@@ -142,6 +152,7 @@ function buildLabelPrompt({ profile }) {
       'If the label is not readable or is not a nutrition label, set "readable" to false and leave the other fields empty.',
       'Otherwise fill in the product name, brand and serving size, the nutrients PER SERVING, the ingredients text if visible,',
       'and judge how suitable the product is for THIS person (suitable, caution or unsuitable) with a short personalised insight.',
+      ...LABEL_READING_RULES,
       'Add up to 4 "alternatives": common Filipino foods that are healthier swaps ("instead_of" -> "try").',
     ].join('\n\n'),
   }
@@ -220,17 +231,25 @@ const exerciseSchema = {
   required: ['items'],
 }
 
+// The nutrients a scan reads, in the order a label usually lists them (D65).
+const LABEL_NUTRIENTS = ['calories', 'sodium_mg', 'carbs_g', 'fiber_g', 'sugar_g', 'protein_g']
+// A nutrient must always be answered, but may be null: "not on the label / could not read it" is then different from 0.
+const NUTRIENT = { type: 'NUMBER', nullable: true }
+
 const labelSchema = {
   type: 'OBJECT',
   properties: {
     readable: { type: 'BOOLEAN' },
     product_name: STRING, brand: STRING, serving_size: STRING, ingredients_text: STRING,
-    calories: NUMBER, carbs_g: NUMBER, sugar_g: NUMBER, fiber_g: NUMBER, protein_g: NUMBER, sodium_mg: NUMBER,
+    ...Object.fromEntries(LABEL_NUTRIENTS.map((key) => [key, NUTRIENT])),
     health_rating: { type: 'STRING', enum: ['suitable', 'caution', 'unsuitable'] },
     insight: STRING,
     alternatives: { type: 'ARRAY', items: { type: 'OBJECT', properties: { instead_of: STRING, try: STRING }, required: ['instead_of', 'try'] } },
   },
-  required: ['readable'],
+  // Without an order Gemini writes the fields alphabetically: alternatives and calories before it has read the product.
+  // This order reads the label first (product, serving size, the nutrients top to bottom) and judges it last.
+  propertyOrdering: ['readable', 'product_name', 'brand', 'serving_size', ...LABEL_NUTRIENTS, 'ingredients_text', 'health_rating', 'insight', 'alternatives'],
+  required: ['readable', ...LABEL_NUTRIENTS],
 }
 
 const riskSchema = {
@@ -249,6 +268,17 @@ const text = (value, max = 240) => String(value ?? '').trim().slice(0, max)
 const number = (value, max = 10000) => {
   const n = Number(value)
   return Number.isFinite(n) && n >= 0 ? Math.min(Math.round(n * 10) / 10, max) : 0
+}
+
+/**
+ * A nutrient read from a label (D65): a number, or null when the label does not show it or it could not be read. Unlike
+ * number() it never turns "missing" into 0, because 0 g of carbohydrate is a real (and very different) answer. A
+ * number written as text ("142", "390 mg", "1,200") is still accepted.
+ */
+const nutrient = (value, max) => {
+  if (value === null || value === undefined) return null
+  const n = typeof value === 'string' ? Number(value.replace(/,/g, '').match(/\d+(\.\d+)?/)?.[0] ?? NaN) : Number(value)
+  return Number.isFinite(n) && n >= 0 ? Math.min(Math.round(n * 10) / 10, max) : null
 }
 
 /**
@@ -310,12 +340,12 @@ function cleanLabel(raw, allergens, disliked = []) {
     ingredients_text: ingredientsText,
     brand: text(raw.brand, 80),
     serving_size: text(raw.serving_size, 60),
-    calories: number(raw.calories, 3000),
-    carbs_g: number(raw.carbs_g, 500),
-    sugar_g: number(raw.sugar_g, 300),
-    fiber_g: number(raw.fiber_g, 100),
-    protein_g: number(raw.protein_g, 300),
-    sodium_mg: number(raw.sodium_mg, 10000),
+    calories: nutrient(raw.calories, 3000),
+    carbs_g: nutrient(raw.carbs_g, 500),
+    sugar_g: nutrient(raw.sugar_g, 300),
+    fiber_g: nutrient(raw.fiber_g, 100),
+    protein_g: nutrient(raw.protein_g, 300),
+    sodium_mg: nutrient(raw.sodium_mg, 10000),
     health_rating: rating,
     insight: text(raw.insight, 400),
     allergen_warnings: matched.map((allergen) => `Contains ${allergen}`),
@@ -346,5 +376,5 @@ function cleanRiskAdvice(raw, avoid) {
 module.exports = {
   buildRiskPrompt, riskSchema, cleanRiskAdvice,
   parseAllergens, dislikedIngredients, diabetesTypeOf, containsAllergen, buildRecommendationPrompt, buildLabelPrompt, TYPE_GUIDANCE,
-  mealSchema, exerciseSchema, labelSchema, cleanMeals, mealPhotoFor, cleanExercises, cleanLabel, SYSTEM_RULES,
+  mealSchema, exerciseSchema, labelSchema, LABEL_NUTRIENTS, cleanMeals, mealPhotoFor, cleanExercises, cleanLabel, SYSTEM_RULES,
 }

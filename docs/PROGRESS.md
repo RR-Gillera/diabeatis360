@@ -453,3 +453,9 @@ Append newest at the bottom. Format:
 - **Files:** mobile `features/auth/{onboarding.tsx,auth-context.tsx}`. No data, rules or manuscript change.
 - **Verified:** mobile tsc and lint clean, unit 296 pass / 0 fail. Not run on a phone: delete the test account in Firebase Auth + its `Users` doc, then sign in with Google again → Language screen, not the PIN.
 - **Deployed 2026-12-05:** OTA update group `e62d8dde-46f4-46b0-80b8-29940dc40dc6` (channel preview, runtime 1.2.0) carries D64 and this fix; no APK needed (no native change). **Firestore rules (D64 `okSetupFinish`) NOT deployed yet**: the Firebase CLI was not logged in on this computer. Run `npx firebase login`, then `npx firebase deploy --only firestore:rules` at the repo root. Vercel and admin: no changes, nothing to deploy.
+
+## 2026-12-05 — Claude Code — Scanner showed 0 for nutrients it could not read (D65)
+- **Bug:** a Pee Wee Sizzling BBQ label showed 0 kcal, 0 g carbs, 0 mg sodium (label: 142 kcal, 20 g, 390 mg); sugar and protein were right. Gemini's answer format made nutrients optional and `cleanLabel` turned missing into 0.
+- **Fix:** every nutrient required but may be null; field order so Gemini reads before judging; prompt names Philippine label wording (unit in the row name, % column, kJ, salt, per 100 g); null kept as null; the result screen shows "—" with a one-line explanation; the server logs which nutrients were not read.
+- **Files:** `functions/lib/{prompts.js,handlers.js}`, `functions/test/prompts.test.js`; mobile `features/ai/types.ts`, `features/scanner/scan-result.tsx`, `i18n/{en,fil}.ts`; `docs/DECISIONS.md` (D65).
+- **Verified:** functions tests 0 failing; mobile tsc, lint, unit 296 pass / 0 fail. Not yet tested with real Gemini: rescan the Pee Wee label after deploying.

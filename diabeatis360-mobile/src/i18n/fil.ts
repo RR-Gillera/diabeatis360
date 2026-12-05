@@ -563,6 +563,7 @@ export const fil: Record<MessageKey, string> = {
   'scan.allergyLine': 'May {allergen} ito, na nasa listahan ng allergy mo.',
   'scan.totalCarbs': 'Kabuuang Carbohydrates',
   'scan.sodium': 'Sodium',
+  'scan.notRead': 'Ang — ay nangangahulugang hindi nabasa ng scanner ang value na iyon sa label. Tingnan ang pakete, o i-scan ulit nang mas malapit at walang silaw.',
   'scan.aiInsight': 'Insight ng AI para sa Iyo',
   'scan.viewAlternatives': 'Tingnan ang Mas Malusog na Alternatibo',
   'scan.another': 'Mag-scan ng Ibang Produkto',
