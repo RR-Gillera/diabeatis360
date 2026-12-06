@@ -80,7 +80,8 @@ export default function GuardianScreen() {
       if (isResubmit) {
         goBack();
       } else {
-        router.push('/onboarding/date-of-birth');
+        // Setup stops here until an admin approves the guardian (D64). replace, so Back does not reopen the sent form.
+        router.replace('/onboarding/guardian-pending');
       }
     } catch (value) {
       // The service words its errors in English; in Filipino the same cases are said in Filipino (D33).

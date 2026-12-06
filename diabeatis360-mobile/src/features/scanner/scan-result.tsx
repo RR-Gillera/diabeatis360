@@ -19,7 +19,11 @@ type Readable = Extract<LabelAnalysis, { readable: true }>;
 
 const tones = { suitable: 'success', caution: 'warning', unsuitable: 'danger' } as const;
 
-function Nutrient({ label, value, unit, flag }: { label: string; value: number; unit: string; flag?: boolean }) {
+// A nutrient the label does not show, or the scanner could not read, is null (D65). It shows as a dash, never as 0:
+// "0 g carbohydrate" would be a wrong answer a person with diabetes might act on.
+const NOT_READ = '—';
+
+function Nutrient({ label, value, unit, flag }: { label: string; value: number | null; unit: string; flag?: boolean }) {
   return (
     <Card style={styles.tile}>
       <View style={styles.tileTop}>
@@ -27,18 +31,19 @@ function Nutrient({ label, value, unit, flag }: { label: string; value: number; 
         {flag ? <SymbolView name={{ ios: 'exclamationmark.triangle.fill', android: 'warning', web: 'warning' }} size={13} tintColor={Brand.colors.danger} /> : null}
       </View>
       <AppText weight="extraBold" style={[styles.tileValue, flag && { color: Brand.colors.danger }]}>
-        {value}
-        <AppText style={styles.tileUnit}>{` ${unit}`}</AppText>
+        {value ?? NOT_READ}
+        {value === null ? null : <AppText style={styles.tileUnit}>{` ${unit}`}</AppText>}
       </AppText>
     </Card>
   );
 }
 
-function DailyRing({ percent }: { percent: number }) {
+/** Calories as a share of the daily reference; null (empty ring, a dash) when calories were not read. */
+function DailyRing({ percent }: { percent: number | null }) {
   const { t } = useT();
   const radius = 22;
   const circumference = 2 * Math.PI * radius;
-  const shown = Math.min(100, Math.max(0, percent));
+  const shown = Math.min(100, Math.max(0, percent ?? 0));
   return (
     <Card style={[styles.tile, styles.ringTile]}>
       <View>
@@ -49,7 +54,7 @@ function DailyRing({ percent }: { percent: number }) {
             strokeDasharray={`${(shown / 100) * circumference} ${circumference}`} transform="rotate(-90 28 28)"
           />
         </Svg>
-        <View style={styles.ringLabel}><AppText weight="bold" style={styles.ringText}>{`${Math.round(percent)}%`}</AppText></View>
+        <View style={styles.ringLabel}><AppText weight="bold" style={styles.ringText}>{percent === null ? NOT_READ : `${Math.round(percent)}%`}</AppText></View>
       </View>
       <AppText style={styles.tileLabel}>{t('scan.dailyTarget')}</AppText>
     </Card>
@@ -71,7 +76,9 @@ export function ScanResult({ analysis, onAlternatives, onScanAgain }: {
   analysis: Readable; onAlternatives: () => void; onScanAgain: () => void;
 }) {
   const { t, label, language } = useT();
-  const percent = (analysis.calories / DAILY_CALORIE_REFERENCE) * 100;
+  const percent = analysis.calories === null ? null : (analysis.calories / DAILY_CALORIE_REFERENCE) * 100;
+  const nutrients = [analysis.calories, analysis.carbs_g, analysis.sugar_g, analysis.fiber_g, analysis.protein_g, analysis.sodium_mg];
+  const someNotRead = nutrients.some((value) => value === null);
   return (
     <View>
       <Card style={styles.product}>
@@ -82,8 +89,8 @@ export function ScanResult({ analysis, onAlternatives, onScanAgain }: {
         <AppText weight="extraBold" style={styles.name}>{analysis.product_name}</AppText>
         {analysis.brand ? <AppText style={styles.brand}>{analysis.brand}</AppText> : null}
         <View style={styles.kcalRow}>
-          <AppText weight="extraBold" style={styles.kcal}>{analysis.calories}</AppText>
-          <AppText style={styles.kcalUnit}> kcal</AppText>
+          <AppText weight="extraBold" style={styles.kcal}>{analysis.calories ?? NOT_READ}</AppText>
+          {analysis.calories === null ? null : <AppText style={styles.kcalUnit}> kcal</AppText>}
           <AppText style={styles.serving}>{analysis.serving_size ? t('scan.perServingSize', { size: analysis.serving_size }) : t('scan.perServing')}</AppText>
         </View>
       </Card>
@@ -100,12 +107,13 @@ export function ScanResult({ analysis, onAlternatives, onScanAgain }: {
 
       <View style={styles.grid}>
         <Nutrient label={t('scan.totalCarbs')} value={analysis.carbs_g} unit="g" />
-        <Nutrient label={t('meal.sugar')} value={analysis.sugar_g} unit="g" flag={analysis.sugar_g >= HIGH_SUGAR_PER_SERVING_G} />
+        <Nutrient label={t('meal.sugar')} value={analysis.sugar_g} unit="g" flag={(analysis.sugar_g ?? 0) >= HIGH_SUGAR_PER_SERVING_G} />
         <Nutrient label={t('meal.fiber')} value={analysis.fiber_g} unit="g" />
         <Nutrient label={t('meal.protein')} value={analysis.protein_g} unit="g" />
         <Nutrient label={t('scan.sodium')} value={analysis.sodium_mg} unit="mg" />
         <DailyRing percent={percent} />
       </View>
+      {someNotRead ? <AppText style={styles.notRead}>{t('scan.notRead')}</AppText> : null}
 
       {analysis.insight ? (
         <Card style={styles.insight}>
@@ -146,6 +154,7 @@ const styles = StyleSheet.create({
   tileLabel: { color: Brand.colors.textMuted, fontSize: 12 },
   tileValue: { fontSize: 24 },
   tileUnit: { color: Brand.colors.textMuted, fontSize: 14 },
+  notRead: { color: Brand.colors.textMuted, fontSize: 13, lineHeight: 19, marginTop: 10 },
   ringTile: { alignItems: 'center', justifyContent: 'center' },
   ringLabel: { alignItems: 'center', bottom: 0, justifyContent: 'center', left: 0, position: 'absolute', right: 0, top: 0 },
   ringText: { fontSize: 12 },

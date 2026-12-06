@@ -10,7 +10,8 @@ export type OnboardingAnswers = {
   language?: string;
   profileType?: string;
   accountType?: string;
-  guardianSubmitted?: boolean;
+  /** A child's account only (D16): its Guardian_Verifications status, or undefined while nothing was submitted. */
+  guardianStatus?: 'pending' | 'approved' | 'rejected';
   dateOfBirth?: string;
   condition?: string;
   allergy?: string;
@@ -26,7 +27,11 @@ export function firstUnansweredStep(answers: OnboardingAnswers): string {
   if (!answered(answers.profileType)) return '/onboarding/profile-type';
   if (answers.profileType === 'doctor') return '/onboarding/professional-info';
   if (!answered(answers.accountType)) return '/onboarding/account-for';
-  if (answers.accountType === 'minor' && !answers.guardianSubmitted) return '/onboarding/guardian';
+  if (answers.accountType === 'minor') {
+    if (!answers.guardianStatus) return '/onboarding/guardian';
+    // Setup stops here until an admin approves the guardian (D64): pending waits, rejected can resubmit from that screen.
+    if (answers.guardianStatus !== 'approved') return '/onboarding/guardian-pending';
+  }
   if (!answered(answers.dateOfBirth)) return '/onboarding/date-of-birth';
   if (!answered(answers.condition)) return '/onboarding/condition';
   if (!allergiesDeclared(answers.allergy)) return '/onboarding/allergies';

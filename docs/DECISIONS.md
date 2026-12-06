@@ -234,7 +234,7 @@ it, and that item's notes say why.
 - Cloud Functions (`functions/`, per D1): `firebase-functions`, `firebase-admin`, `@google/genai`.
   Server-only; never imported by either app's `src/`.
 
-### D15 — Patient cancel booking — CLOSED 2026-09-26: not built for now
+### D15 — Patient cancel booking — CLOSED 2026-09-26: not built for now (**superseded by D66, 2026-12-05**)
 **Decision:** not in Table 24, so no Cancel button until all 23 points are done. The `cancelled` status code
 (D6) and the security rule allowing a patient to cancel their own pending/confirmed booking already exist,
 so adding the button later is a small change.
@@ -255,7 +255,7 @@ finishes the feature the manuscript always described.
    already-installed `expo-camera`) before the normal health-profile steps, which describe the CHILD. Neither
    screen has a Figma frame (docs/FIGMA_MAP.md); built to match the screens around them. The birthdate step
    checks the choice against age 18 (`constants/guardian.ts`) and offers to switch if they don't match.
-3. **While pending or rejected:** the account can do everything except book a consultation (blocked in
+3. **While pending or rejected:** *(amended by D64, 2026-12-05: a new child's account now stops at a waiting screen and cannot finish setup until approved; the rest of this point still applies to accounts that finished before D64)* the account can do everything except book a consultation (blocked in
    firestore.rules and, for a friendly message first, in `booking-service.ts`). Home shows a banner; Profile
    shows "Managed by: <guardian> (<relationship>) · <status>" with a Resubmit action after a rejection.
 4. **Admin:** a new "Guardian Verification" page (Doctor Management pattern) lists Pending / Approved /
@@ -1004,3 +1004,41 @@ Score 0–1 **Low**, 2–3 **Moderate**, 4–7 **High**. For prediabetes the lev
 **Files:** `app/{notifications,rewards,activity,meal-details,exercise-details}.tsx`, `features/ai/suggestion-screen.tsx`, comment in `features/home/home-ui.tsx`. No data or rules change.
 **Checked:** mobile `tsc` and lint clean. **Not run on a phone or in a browser.**
 **Manuscript:** no data-model change; if the manuscript's screen descriptions or storyboard show a tab bar on these pages, the team updates them.
+
+### D64 — A child's account stops after the guardian's details are sent, until an admin approves them — CLOSED 2026-12-05 (team request in session: "after the guardian has uploaded the verification it should stop there it cant complete the setup yet until its accepted"; amends D16 point 3)
+**Before:** after the guardian screen, setup went straight on to the child's birthdate, condition, allergies, activity and diet, and the account could use the whole app while verification was pending (only booking was blocked, D16 point 3).
+**Decided and built:**
+1. **New screen `app/onboarding/guardian-pending.tsx`**, opened right after the guardian's details are sent (it replaces the form, so Back does not reopen it). It listens to `Guardian_Verifications/{uid}` and changes by itself: *pending* shows "Waiting for approval" with the child, guardian and relationship that were sent, and Sign out; *rejected* shows the admin's reason and "Update details and resubmit" (the guardian screen in resubmit mode, which comes back here); *approved* shows "Guardian approved" and Continue, to the birthdate step. Built to match the doctor's "Verification in progress" (D9); no Figma frame.
+2. **Resuming setup** (`onboarding-steps.ts`, D25): a child's account with a verification that is not approved always resumes at this screen, even if every other answer is given. Signing in again lands there too.
+3. **The server enforces it:** `firestore.rules` `okSetupFinish` refuses `onboarding_completed: true` on a `minor` account unless its verification is `approved`. `completeOnboarding` checks first (`GUARDIAN_NOT_APPROVED`) so the phone never marks setup finished when the server will not; the Dietary screen then sends the person back to the waiting screen.
+4. **Not changed:** an account "for me"; a child's account that finished setup before D64 keeps working (its flag is already true, so the rule does not apply), and the Home banner, Profile status and booking block of D16 still cover it. The admin's Guardians tab is unchanged; approving there is what opens the rest of setup.
+**Files:** mobile `app/onboarding/{guardian-pending (new),guardian,dietary}.tsx`, `features/auth/{onboarding.tsx,onboarding-steps.ts,onboarding-steps.test.mjs}`, `i18n/{en,fil}.ts`; `firestore.rules`; `tests/firestore.rules.test.cjs` (+8 cases).
+**Checked (2026-12-05):** mobile `tsc` and lint clean, unit tests 296 pass / 0 fail; rules tests 719/719. Not run on a phone.
+**Deploy:** `firebase deploy --only firestore:rules` and an OTA update, **together**. Rules first with an old app: a waiting child's account gets a save error at Complete Setup instead of finishing. App first with old rules: works, only without the server check.
+**Manuscript needs editing:** UT-005 (Pediatric Account Setup): the expected result becomes "setup waits for admin approval of the guardian, then continues"; the Scope & Limitations / pediatric description and the onboarding flow (activity diagram or storyboard) gain the waiting step.
+
+### D65 — A nutrient the scanner could not read is shown as "—", never as 0 — CLOSED 2026-12-05 (team bug report in session: a Pee Wee Sizzling BBQ label showed 0 kcal, 0 g carbs and 0 mg sodium; the label says 142 kcal, 20 g, 390 mg)
+**Cause:** the Gemini answer format made every nutrient optional, and `cleanLabel` turned anything missing into 0. Gemini skipped three values on this label (units in the row names, a "% REI/RNI" column beside the amounts, a "Calories per gram" footnote), and the app showed a confident 0. A wrong "0 g carbohydrate" is a safety problem in a diabetes app. Mallow Bombs read correctly, so the pipeline itself works.
+**Decided and built:**
+1. **Gemini must answer every nutrient**, but may answer `null` ("not on the label / could not read it"). `propertyOrdering` makes it read product → serving size → nutrients in label order before it judges; without it Gemini writes fields alphabetically (alternatives and calories first).
+2. **The prompt names the label's own words**: amounts from the per-serving column, the unit may be in the row name, ignore the % column and footnotes, Energy/kJ ÷ 4.184, salt g × 400 = sodium mg, per-100 g converted to a serving, 0 only when 0 is printed, never guess.
+3. **`cleanLabel` keeps null as null** (`nutrient()` in prompts.js); a number written as text ("390 mg") is still read. The server logs which nutrients were not read (names only, no product or person).
+4. **The scan result shows "—"** for an unread value (no unit), an empty calorie ring, and one line explaining "—" and to check the package.
+**Data:** `Nutrition_Scans.analysis.{calories,carbs_g,sugar_g,fiber_g,protein_g,sodium_mg}` may now be `null`. Scans saved before D65 keep their 0s. Nothing else reads these fields (the alternatives screen reads only `alternatives`; the admin panel none).
+**Files:** `functions/lib/{prompts.js,handlers.js}`, `functions/test/prompts.test.js` (+3 tests, one with this label's values); mobile `features/ai/types.ts`, `features/scanner/scan-result.tsx`, `i18n/{en,fil}.ts`.
+**Checked:** functions tests 0 failing; mobile tsc, lint, unit tests 0 failing. Not yet run against real Gemini or on a phone.
+**Deploy:** Vercel (`functions/`) and an OTA update, in either order (old app + new server shows a blank instead of 0; new app + old server behaves as before). No rules, APK or admin change.
+**Manuscript needs editing:** the data dictionary for Nutrition_Scans (nutrient fields may be null = not read) and the scanner test case's expected result (an unreadable value shows "—").
+
+### D66 — Patient and doctor can cancel a booking, always with a reason — CLOSED 2026-12-05 (team request in session; reopens and replaces D15)
+**Why:** a patient waiting too long for the doctor to accept, or no longer needing the consultation after acceptance, had no way out; neither did a doctor whose patient never paid or needs in-person care. The booking just sat there holding the slot.
+**Decided (team answers in session):**
+1. **Who and when.** The patient can cancel a *pending* or *confirmed* booking; the doctor can cancel a *confirmed* one (a pending one is still answered with Decline, D24). Either can cancel **until the consultation starts** (`consultation_status` not `active`/`ended`). After that it is ended from the chat as before.
+2. **A reason is required.** The sheet offers fixed choices plus "Other" with typed text (max 500 characters). Patient: doctor took too long, schedule conflict, no longer needed, found another doctor, other. Doctor: emergency or schedule conflict, patient has not paid, needs in-person care, other. A picked choice is stored in English and shown in the reader's language; a typed reason is shown as typed.
+3. **Paid online → `payment_status = 'refunded'`** (demo, no money moves, like all payments, D3). Unpaid and on-site stay as they were. The wallet (D47) settles only completed bookings, so a cancelled one never touches it.
+4. **The slot is freed** (Booked_Slots doc removed, same as Decline), the other side gets a notification with the reason, and when the doctor cancels a confirmed booking the remaining queue numbers move up.
+**Data (new optional fields on Bookings):** `cancelled_by` ('patient' | 'doctor'), `cancel_reason` (string), `cancelled_at` (server timestamp); `payment_status` gains `'refunded'`. Older cancelled bookings have none of these and show no reason.
+**Rules:** `validCancel(bookingId, by)` in `firestore.rules` checks the person, the earlier status, that the consultation has not started, only the cancel fields change, `cancelled_by` matches who is writing, a non-empty reason ≤ 500, `cancelled_at == request.time`, refunded exactly when it was paid, and that the slot is released in the same write. The doctor's general update branch can no longer set `cancelled` any other way. Rules tests: 741 pass.
+**Files:** `firestore.rules`, `tests/firestore.rules.test.cjs`; mobile `features/booking/{cancel-rules.ts,cancel-rules.test.mjs,cancel-sheet.tsx,booking-service.ts,types.ts}`, `constants/enums.ts`, `app/booking/appointment.tsx`, `app/doctor/request/[id].tsx`, `i18n/{en,fil}.ts`, `package.json` (test list); admin `lib/labels.js`, `pages/revenue/PaymentsTab.jsx`.
+**Deploy:** rules + new app build together (the old app's patient cancel no longer passes the new rule, but the old app had no Cancel button). Admin redeploy for the "Refunded (demo)" label. No Vercel change.
+**Manuscript needs editing:** Bookings data dictionary (three new fields, `refunded` payment status), the booking flow/use case (cancel by patient or doctor with reason), and a test case for each side.

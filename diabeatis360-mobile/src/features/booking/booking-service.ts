@@ -7,9 +7,13 @@ import { isProfileComplete } from '@/features/doctor/profile-complete';
 import { platformCommission } from '@/constants/commission';
 import { createNotification } from '@/features/notifications/notification-service';
 
+import { canCancel, CANCEL_REASON_LIMIT, paymentAfterCancel, type CancelledBy } from './cancel-rules';
 import { isSameManilaDay, manilaDayKey, manilaSlotLabel, manilaWallClock } from './manila-time';
 import { clockTime, monthNames } from '@/i18n/translate';
 import type { AppointmentHistoryEntry, BookingRecord, BookingStatus, PaymentMethod, PaymentStatus, Provider, ProviderBookingEntry } from './types';
+
+// D66: who cancelled a booking, as stored (anything else reads as "not cancelled").
+const cancelledByOf = (value: unknown): CancelledBy | null => (value === 'patient' || value === 'doctor' ? value : null);
 
 // Shared Firestore-doc-to-Provider mapping, used by both subscribeToProviders
 // (list) and subscribeToBooking (single join) so the field mapping only lives
@@ -199,6 +203,9 @@ export function subscribeToBookingHistory(
             queueNumber: typeof data.queue_number === 'number' ? data.queue_number : null,
             concern: String(data.concern ?? ''),
             declineReason: String(data.decline_reason ?? ''),
+            cancelReason: String(data.cancel_reason ?? ''),
+            cancelledBy: cancelledByOf(data.cancelled_by),
+            consultationStatus: String(data.consultation_status ?? 'not_started'),
           };
         })
         .sort((a, b) => (b.scheduledAt?.getTime() ?? 0) - (a.scheduledAt?.getTime() ?? 0));
@@ -244,6 +251,9 @@ export function subscribeToBooking(
           queueNumber: typeof data.queue_number === 'number' ? data.queue_number : null,
           concern: String(data.concern ?? ''),
           declineReason: String(data.decline_reason ?? ''),
+          cancelReason: String(data.cancel_reason ?? ''),
+          cancelledBy: cancelledByOf(data.cancelled_by),
+          consultationStatus: String(data.consultation_status ?? 'not_started'),
         });
       })();
     },
@@ -286,6 +296,8 @@ export function subscribeToBookingsForProvider(
             createdAt: (data.created_at as Timestamp | undefined)?.toDate() ?? null,
             endedAt: (data.consultation_ended_at as Timestamp | undefined)?.toDate() ?? null,
             endedBy: data.consultation_ended_by === 'doctor' || data.consultation_ended_by === 'patient' ? data.consultation_ended_by : null,
+            cancelledBy: cancelledByOf(data.cancelled_by),
+            cancelReason: String(data.cancel_reason ?? ''),
           };
         }));
         entries.sort((a, b) => (a.scheduledAt?.getTime() ?? 0) - (b.scheduledAt?.getTime() ?? 0));
@@ -345,13 +357,14 @@ async function resequenceQueue(providerId: string, day: Date) {
 /** The longest decline reason a doctor can give (the rules refuse anything longer). */
 export const DECLINE_REASON_LIMIT = 500;
 
-/** Accept or decline (or cancel) a booking. A decline may carry the doctor's reason, which the patient sees (D24). */
-export async function updateBookingStatus(bookingId: string, status: BookingStatus, reason = '') {
+/** Accept or decline a booking (the doctor). A decline may carry the doctor's reason, which the patient sees (D24).
+ *  Cancelling is cancelBooking() below: it always needs a reason (D66). */
+export async function updateBookingStatus(bookingId: string, status: 'confirmed' | 'declined', reason = '') {
   const reference = doc(db, 'Bookings', bookingId);
   const snapshot = await getDoc(reference);
   const data = snapshot.data();
-  if (data && (status === 'declined' || status === 'cancelled')) {
-    await releaseBooking(reference, data, status, status === 'declined' ? reason.trim().slice(0, DECLINE_REASON_LIMIT) : '');
+  if (data && status === 'declined') {
+    await releaseBooking(reference, data, { kind: 'declined', by: 'doctor', reason: reason.trim().slice(0, DECLINE_REASON_LIMIT) });
   } else {
     await updateDoc(reference, { status });
   }
@@ -392,30 +405,92 @@ export async function updateBookingStatus(bookingId: string, status: BookingStat
   );
 }
 
+/**
+ * Cancels a booking, by the patient or the doctor, with a reason (DECISIONS.md D66, reopens D15). Allowed while the
+ * booking is pending (patient only) or accepted, and the consultation has not started (cancel-rules.ts; firestore.rules
+ * validCancel checks the same on the server). A booking paid online (demo) becomes 'refunded'; the doctor's wallet is
+ * untouched, because only a completed consultation is ever settled. The other side is notified with the reason.
+ */
+export async function cancelBooking(bookingId: string, by: CancelledBy, reason: string) {
+  const text = reason.trim().slice(0, CANCEL_REASON_LIMIT);
+  if (!text) throw new Error('A reason is required to cancel.');
+  const reference = doc(db, 'Bookings', bookingId);
+  const data = (await getDoc(reference)).data();
+  if (!data) throw new Error('This booking no longer exists.');
+  if (!canCancel({ status: String(data.status ?? ''), consultationStatus: String(data.consultation_status ?? 'not_started') }, by)) {
+    throw new Error('This booking can no longer be cancelled.');
+  }
+  await releaseBooking(reference, data, { kind: 'cancelled', by, reason: text });
+
+  const providerId = String(data.provider_id ?? '');
+  const patientId = String(data.patient_id ?? '');
+  const scheduledAt = (data.scheduled_at as Timestamp | undefined)?.toDate() ?? null;
+  // Only the doctor may renumber the day's queue (the rules let a patient change their own booking only). After a
+  // patient's cancel, the doctor's next accept or decline renumbers it.
+  if (by === 'doctor' && providerId && scheduledAt) await resequenceQueue(providerId, scheduledAt).catch(() => undefined);
+
+  // Tell the other side. English, like every stored notification (i18n/en.ts). A missing note never undoes the cancel.
+  try {
+    const wall = scheduledAt ? manilaWallClock(scheduledAt) : null;
+    const when = wall ? `${monthNames('English')[wall.getMonth()]} ${wall.getDate()}, ${clockTime(wall)}` : 'your appointment';
+    if (by === 'doctor') {
+      const doctorName = String((await getDoc(doc(db, 'Providers', providerId))).data()?.full_name ?? 'Your doctor');
+      const refund = data.payment_status === 'paid' ? ' Your payment will be refunded (demo payment).' : '';
+      await createNotification(patientId, 'booking_update', `${doctorName} cancelled your consultation on ${when}. Reason: ${text}.${refund}`, 'info', bookingId);
+    } else {
+      const patientName = String((await getDoc(doc(db, 'Users', patientId))).data()?.full_name ?? 'A patient');
+      await createNotification(providerId, 'booking_update', `${patientName} cancelled the consultation on ${when}. Reason: ${text}.`, 'info', bookingId);
+    }
+  } catch {
+    // The cancellation itself is saved.
+  }
+}
+
 // A decline or cancellation: the booking, the time slot it held and (when this was the patient's last live booking with
 // the doctor) the patient's share with the doctor are changed in ONE write (DECISIONS.md D22). firestore.rules refuses a
-// decline that leaves the slot marked taken, and lets the doctor drop the share only when the booking it points to is no
-// longer live. A patient who still has another live booking with this doctor keeps being shared, so their other
+// decline or cancel that leaves the slot marked taken, and lets the doctor drop the share only when the booking it points
+// to is no longer live. A patient who still has another live booking with this doctor keeps being shared, so their other
 // appointments are not cut off.
-async function releaseBooking(reference: DocumentReference, data: Record<string, unknown>, status: 'declined' | 'cancelled', reason: string) {
+type Release =
+  | { kind: 'declined'; by: 'doctor'; reason: string }
+  | { kind: 'cancelled'; by: CancelledBy; reason: string };
+
+async function releaseBooking(reference: DocumentReference, data: Record<string, unknown>, release: Release) {
   const providerId = String(data.provider_id ?? '');
   const patientId = String(data.patient_id ?? '');
   const scheduledAt = (data.scheduled_at as Timestamp | undefined)?.toDate() ?? null;
   const batch = writeBatch(db);
-  batch.update(reference, reason ? { status, queue_number: null, decline_reason: reason } : { status, queue_number: null });
+  if (release.kind === 'declined') {
+    batch.update(reference, release.reason
+      ? { status: 'declined', queue_number: null, decline_reason: release.reason }
+      : { status: 'declined', queue_number: null });
+  } else {
+    // D66: who, why and when (the server's clock), and a paid booking becomes refunded (firestore.rules validCancel).
+    batch.update(reference, {
+      status: 'cancelled',
+      queue_number: null,
+      cancelled_by: release.by,
+      cancel_reason: release.reason,
+      cancelled_at: serverTimestamp(),
+      payment_status: paymentAfterCancel(String(data.payment_status ?? 'unpaid')),
+    });
+  }
   if (!providerId || !scheduledAt) {
     await batch.commit();
     return;
   }
   batch.update(doc(db, 'Booked_Slots', slotIdFor(providerId, scheduledAt)), { active: false });
 
+  // "Another live booking between these two?" is asked with the caller's own list: a patient may read only their own
+  // bookings and a doctor only theirs (firestore.rules), so the patient's query is by patient_id, the doctor's by provider_id.
   const linkReference = doc(db, 'Care_Links', careLinkIdFor(providerId, patientId));
   const [mine, link] = await Promise.all([
-    getDocs(query(collection(db, 'Bookings'), where('provider_id', '==', providerId))),
+    getDocs(query(collection(db, 'Bookings'), release.by === 'patient' ? where('patient_id', '==', patientId) : where('provider_id', '==', providerId))),
     getDoc(linkReference).catch(() => null), // an older booking may have no share to drop
   ]);
   const stillLive = mine.docs.some((other) => other.id !== reference.id
     && other.data().patient_id === patientId
+    && other.data().provider_id === providerId
     && ['pending', 'confirmed', 'completed'].includes(String(other.data().status)));
   if (!stillLive && link?.exists()) batch.delete(linkReference);
   await batch.commit();

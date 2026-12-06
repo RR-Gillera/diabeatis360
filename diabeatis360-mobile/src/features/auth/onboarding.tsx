@@ -3,7 +3,7 @@ import { doc, getDoc, setDoc, Timestamp } from 'firebase/firestore';
 
 import { birthdateToTimestamp } from './birthdate';
 import { allergiesDeclared, birthdateText } from './health-profile';
-import { firstUnansweredStep } from './onboarding-steps';
+import { firstUnansweredStep, type OnboardingAnswers } from './onboarding-steps';
 
 import { db } from '@/firebase';
 
@@ -46,6 +46,10 @@ export async function hasCompletedOnboarding(email: string, uid?: string | null)
         const provider = await getDoc(doc(db, 'Providers', uid));
         if (provider.exists()) return true;
       }
+      // Firestore answered and says "not finished": that is the answer. The phone's flag is kept by EMAIL, so it can
+      // belong to an earlier account with the same address (deleted, then signed up again with Google) and would skip
+      // the new account's whole setup, allergies included.
+      return false;
     } catch {
       // Offline or permission trouble — fall through to the local flag rather
       // than locking a legitimate user out of their own account.
@@ -55,17 +59,30 @@ export async function hasCompletedOnboarding(email: string, uid?: string | null)
 }
 
 /**
+ * Forgets every onboarding answer this phone kept for an email address. Called when Firebase has just CREATED an
+ * account: a brand-new account has answered nothing, so anything kept under its email is from an earlier account.
+ */
+export async function clearLocalOnboarding(email: string) {
+  const address = email.trim().toLowerCase();
+  if (!address) return;
+  const done = `diabeatis360:onboarding:${address}`;
+  const keys = (await AsyncStorage.getAllKeys()).filter((key) =>
+    key === done || key.startsWith(`${done}:`) || key === `diabeatis360:profile:${address}`);
+  if (keys.length > 0) await AsyncStorage.multiRemove(keys);
+}
+
+/**
  * The onboarding screen to open for someone who has not finished: the first question without an answer, read from
  * the Users document first and this phone's copy second (DECISIONS.md D25).
  */
 export async function onboardingStartPath(email: string, uid?: string | null) {
   const local = async (key: string) => (await getOnboardingValue(email, key)) ?? '';
   let data: Record<string, unknown> = {};
-  let guardianSubmitted = false;
+  let guardianStatus: OnboardingAnswers['guardianStatus'];
   if (uid) {
     try {
       data = (await getDoc(doc(db, 'Users', uid))).data() ?? {};
-      if (data.account_type === 'minor') guardianSubmitted = (await getDoc(doc(db, 'Guardian_Verifications', uid))).exists();
+      if (data.account_type === 'minor') guardianStatus = await guardianStatusOf(uid);
     } catch { /* offline: this phone's answers below */ }
   }
   return firstUnansweredStep({
@@ -76,7 +93,7 @@ export async function onboardingStartPath(email: string, uid?: string | null) {
     // which way the person went: a doctor, or a patient who already answered "Who is this account for?".
     profileType: await local('profileType') || (data.role === 'doctor' ? 'doctor' : data.account_type ? 'patient' : ''),
     accountType: String(data.account_type ?? '') || await local('accountType'),
-    guardianSubmitted,
+    guardianStatus,
     dateOfBirth: birthdateText(data.birthdate) || await local('dateOfBirth'),
     condition: String(data.diabetes_type ?? '') || await local('condition'),
     allergy: String(data.allergies ?? '') || await local('allergy'),
@@ -85,10 +102,26 @@ export async function onboardingStartPath(email: string, uid?: string | null) {
   });
 }
 
+/** The child account's guardian verification status (D16), or undefined when nothing was submitted yet. */
+async function guardianStatusOf(uid: string): Promise<OnboardingAnswers['guardianStatus']> {
+  const snapshot = await getDoc(doc(db, 'Guardian_Verifications', uid));
+  if (!snapshot.exists()) return undefined;
+  const status = snapshot.data().verification_status;
+  return status === 'approved' || status === 'rejected' ? status : 'pending';
+}
+
 /** Thrown by completeOnboarding when a patient has not answered the allergy question; the screen sends them back to it. */
 export const ALLERGIES_MISSING = 'onboarding/allergies-missing';
+/** Thrown by completeOnboarding on a child's account whose guardian is not approved yet (D64); the screen sends it to wait. */
+export const GUARDIAN_NOT_APPROVED = 'onboarding/guardian-not-approved';
 
 export async function completeOnboarding(email: string, profileType: 'patient' | 'doctor', uid?: string | null) {
+  // A child's account cannot finish setup until an admin approves its guardian (D64). firestore.rules refuses it too;
+  // checking here first keeps the phone from marking setup "complete" when the server will not.
+  if (profileType === 'patient' && uid) {
+    const user = (await getDoc(doc(db, 'Users', uid))).data();
+    if (user?.account_type === 'minor' && (await guardianStatusOf(uid)) !== 'approved') throw new Error(GUARDIAN_NOT_APPROVED);
+  }
   // A patient cannot finish without answering the allergy question ("None" counts): AI suggestions depend on it.
   if (profileType === 'patient') {
     let stored: unknown = await getOnboardingValue(email, 'allergy');

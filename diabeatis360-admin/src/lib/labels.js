@@ -15,7 +15,7 @@ export const bookingStatusTone = {
   cancelled: 'danger',
 }
 
-export const paymentStatusLabels = { unpaid: 'Unpaid', paid: 'Paid', onsite: 'Pay on-site' }
+export const paymentStatusLabels = { unpaid: 'Unpaid', paid: 'Paid', onsite: 'Pay on-site', refunded: 'Refunded (demo)' }
 
 export const guardianRelationshipLabels = { parent: 'Parent', legal_guardian: 'Legal Guardian', other: 'Other' }
 

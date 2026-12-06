@@ -4,7 +4,7 @@ import { StyleSheet, Text } from 'react-native';
 
 import { AuthButton, authColors } from '@/features/auth/auth-ui';
 import { FoodSearch } from '@/features/auth/food-search';
-import { ALLERGIES_MISSING, completeOnboarding, saveOnboardingValue } from '@/features/auth/onboarding';
+import { ALLERGIES_MISSING, completeOnboarding, GUARDIAN_NOT_APPROVED, saveOnboardingValue } from '@/features/auth/onboarding';
 import { useAuth } from '@/features/auth/auth-context';
 import { allergyText, DIETS } from '@/features/auth/health-profile';
 import { SETUP_PROGRESS, SetupNeedAnswer, SetupOption, SetupScreen } from '@/features/auth/setup-kit';
@@ -39,6 +39,7 @@ export default function DietaryScreen() {
     } catch (value) {
       setSaving(false);
       if (value instanceof Error && value.message === ALLERGIES_MISSING) { router.replace('/onboarding/allergies'); return; }
+      if (value instanceof Error && value.message === GUARDIAN_NOT_APPROVED) { resetTo(router, '/onboarding/guardian-pending'); return; }
       throw value;
     }
     resetTo(router, '/user-home');

@@ -159,6 +159,27 @@ service cloud.firestore {
         && getAfter(slotPathFor(request.resource.data)).data.active == isLiveBooking(request.resource.data.status);
     }
 
+    // D66 (reopens D15): a cancellation by the patient (pending or accepted booking) or the doctor (accepted booking only; a
+    // pending request is DECLINED instead, D24), until the consultation starts. It must say who cancelled, why (1-500
+    // characters, not only spaces) and when (the server's clock). A booking the patient had paid online (demo payment)
+    // becomes 'refunded' in the same write; any other payment status stays as it was. The slot is freed in the same write.
+    // The doctor's wallet is not touched: only a COMPLETED consultation is ever settled (functions/lib/wallet.js).
+    function validCancel(bookingId, by) {
+      return request.resource.data.status == 'cancelled'
+        && resource.data.status in (by == 'doctor' ? ['confirmed'] : ['pending', 'confirmed'])
+        && !(resource.data.get('consultation_status', 'not_started') in ['active', 'ended'])
+        && changedKeys().hasOnly(['status', 'queue_number', 'cancel_reason', 'cancelled_by', 'cancelled_at', 'payment_status'])
+        && request.resource.data.cancelled_by == by
+        && request.resource.data.cancel_reason is string
+        && request.resource.data.cancel_reason.trim().size() > 0
+        && request.resource.data.cancel_reason.size() <= 500
+        && request.resource.data.cancelled_at == request.time
+        && request.resource.data.get('queue_number', null) == null
+        && ((resource.data.payment_status == 'paid' && request.resource.data.payment_status == 'refunded')
+            || (resource.data.payment_status != 'paid' && request.resource.data.payment_status == resource.data.payment_status))
+        && slotInStep(bookingId);
+    }
+
     // True when the caller is the patient or the doctor of the given booking.
     function inBooking(bookingId) {
       return signedIn()
@@ -269,6 +290,16 @@ service cloud.firestore {
               && data.get('guardian_full_name', '') == getAfter(/databases/$(database)/documents/Guardian_Verifications/$(userId)).data.guardian_full_name
               && data.get('guardian_relationship', '') == getAfter(/databases/$(database)/documents/Guardian_Verifications/$(userId)).data.relationship_to_minor);
       }
+      // A child's account (D16) finishes setup only after an admin approves its guardian (D64): onboarding_completed may
+      // become true on a 'minor' account only when Guardian_Verifications says 'approved'. An account "for me" is unaffected,
+      // and so is a child's account that finished setup before D64 (its flag is already true, so this write does not change it).
+      function okSetupFinish(data, keys) {
+        return !keys.hasAny(['onboarding_completed'])
+          || data.onboarding_completed != true
+          || data.get('account_type', 'self') != 'minor'
+          || (exists(/databases/$(database)/documents/Guardian_Verifications/$(userId))
+              && get(/databases/$(database)/documents/Guardian_Verifications/$(userId)).data.get('verification_status', 'pending') == 'approved');
+      }
       // A person reads their own profile; admins manage users; a doctor reads only the profiles of patients who shared
       // them by booking that doctor (Care_Links, D22), not every patient's.
       allow read: if isUser(userId) || isAdmin() || canSeePatient(userId);
@@ -278,7 +309,8 @@ service cloud.firestore {
                     && request.resource.data.get('account_type', 'self') in ['self', 'minor']
                     && okHealth(request.resource.data, request.resource.data.keys())
                     && okPhone(request.resource.data, request.resource.data.keys())
-                    && okGuardianCopy(request.resource.data, request.resource.data.keys());
+                    && okGuardianCopy(request.resource.data, request.resource.data.keys())
+                    && okSetupFinish(request.resource.data, request.resource.data.keys());
       // Owners edit their own profile but cannot reactivate/deactivate themselves; only admins flip is_active.
       // account_type (D16) is set once — the Users doc already exists by the time onboarding chooses "For me" /
       // "For my child" (it is created earlier, at email verification), so this has to be an update, not a
@@ -289,6 +321,7 @@ service cloud.firestore {
                         && okHealth(request.resource.data, changedKeys())
                         && okPhone(request.resource.data, changedKeys())
                         && okGuardianCopy(request.resource.data, changedKeys())
+                        && okSetupFinish(request.resource.data, changedKeys())
                         && (!changedKeys().hasAny(['account_type'])
                             || (!('account_type' in resource.data) && request.resource.data.account_type in ['self', 'minor'])));
       // Accounts are deactivated, never deleted, so history (bookings, logs) stays intact.
@@ -568,6 +601,8 @@ service cloud.firestore {
         // (The written summary is its own document, Consultation_Notes.) A decline frees the slot in the same write.
         || (resource.data.provider_id == request.auth.uid
           && changedKeys().hasOnly(['status', 'queue_number', 'consultation_status', 'consultation_ended_at', 'consultation_ended_by', 'decline_reason'])
+          // A doctor's cancellation goes through validCancel below (it needs a reason); never through this branch.
+          && request.resource.data.status != 'cancelled'
           // D24: a decline may carry the doctor's reason (shown to the patient), only with the decline, at most 500 characters.
           && (!changedKeys().hasAny(['decline_reason'])
               || (request.resource.data.status == 'declined'
@@ -592,12 +627,9 @@ service cloud.firestore {
         || (inBooking(bookingId)
           && changedKeys().hasOnly(['consultation_status'])
           && request.resource.data.consultation_status == 'active')
-        // The patient may cancel their own booking while it is still pending or confirmed; the slot is freed in the same write.
-        || (resource.data.patient_id == request.auth.uid
-          && resource.data.status in ['pending', 'confirmed']
-          && changedKeys().hasOnly(['status', 'queue_number'])
-          && request.resource.data.status == 'cancelled'
-          && slotInStep(bookingId))
+        // D66: the patient cancels their own pending or accepted booking, the doctor their accepted one, with a reason.
+        || (resource.data.patient_id == request.auth.uid && validCancel(bookingId, 'patient'))
+        || (resource.data.provider_id == request.auth.uid && validCancel(bookingId, 'doctor'))
       );
 
       // Bookings are history (and revenue), so they are never deleted; cancel/decline instead.

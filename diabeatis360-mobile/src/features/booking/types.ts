@@ -74,6 +74,11 @@ export type AppointmentHistoryEntry = {
   /** The patient's own words when booking, and the doctor's reason when declining (D24). Empty when none. */
   concern: string;
   declineReason: string;
+  /** D66: why it was cancelled and by whom ('' / null when it was not). */
+  cancelReason: string;
+  cancelledBy: 'patient' | 'doctor' | null;
+  /** 'not_started' | 'active' | 'ended': a booking can be cancelled only before the consultation starts (D66). */
+  consultationStatus: string;
 };
 
 // The doctor-side mirror of AppointmentHistoryEntry — needs patient identity, not
@@ -93,4 +98,7 @@ export type ProviderBookingEntry = {
   /** When the consultation ended (consultation_ended_at) and who ended it, for Recent Activity's "Consultation completed" row. */
   endedAt: Date | null;
   endedBy: 'doctor' | 'patient' | null;
+  /** D66: who cancelled ('' reason / null when it was not cancelled). */
+  cancelledBy: 'patient' | 'doctor' | null;
+  cancelReason: string;
 };
