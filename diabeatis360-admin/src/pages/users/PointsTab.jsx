@@ -47,7 +47,7 @@ export default function PointsTab() {
     { key: 'points', header: 'Award points', align: 'right', render: (row) => (row.points > 0 ? <span className="font-extrabold text-brand">{formatPoints(row.points)}</span> : <span className="text-muted">{formatPoints(row.points)}</span>) },
     { key: 'streak', header: 'Current streak', align: 'right', render: (row) => `${row.streak} day${row.streak === 1 ? '' : 's'}` },
     { key: 'badges', header: 'Badges earned', align: 'right', render: (row) => row.badges },
-    { key: 'updated', header: 'Last updated', render: (row) => (toDate(row.updated) ? formatDate(row.updated) : '—') },
+    { key: 'updated', header: 'Last updated', render: (row) => (toDate(row.updated) ? formatDate(row.updated) : 'Never') },
   ]
 
   const error = gamification.error || users.error || earned.error

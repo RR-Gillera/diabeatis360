@@ -32,7 +32,7 @@ export default function GuardiansTab() {
           childName: child?.full_name || 'Unknown patient',
           childAge: ageFrom(child?.birthdate),
           guardianName: entry.guardian_full_name || 'Unnamed guardian',
-          relationship: guardianRelationshipLabels[entry.relationship_to_minor] || entry.relationship_to_minor || '—',
+          relationship: guardianRelationshipLabels[entry.relationship_to_minor] || entry.relationship_to_minor || 'Not stated',
           status: entry.verification_status || 'pending',
           rejectionReason: entry.rejection_reason || '',
           submittedAt: entry.submitted_at,

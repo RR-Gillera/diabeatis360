@@ -55,7 +55,7 @@ export function buildReport(type, data, from, to) {
       rows,
       summary: [
         { label: 'Total appointments', value: rows.length },
-        { label: 'Completion rate', value: decided.length ? `${Math.round((completed.length / decided.length) * 100)}%` : '—' },
+        { label: 'Completion rate', value: decided.length ? `${Math.round((completed.length / decided.length) * 100)}%` : '0%' },
         { label: 'Platform revenue (15%, paid online)', value: `₱${rows.filter(earnsCommission).reduce((sum, b) => sum + commissionOf(b), 0).toFixed(2)}` },
       ],
       columns: [
@@ -99,7 +99,7 @@ export function buildReport(type, data, from, to) {
     summary: [
       { label: 'Patients with readings', value: rows.length },
       { label: 'Readings logged', value: readings },
-      { label: 'Average (mg/dL)', value: allValues.length ? Math.round(allValues.reduce((a, b) => a + b, 0) / allValues.length) : '—' },
+      { label: 'Average (mg/dL)', value: allValues.length ? Math.round(allValues.reduce((a, b) => a + b, 0) / allValues.length) : 'No readings' },
     ],
     columns: [
       { header: 'Patient', value: (r) => r.name },

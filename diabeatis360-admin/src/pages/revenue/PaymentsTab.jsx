@@ -79,7 +79,7 @@ export default function PaymentsTab({ bookings, users, providers }) {
   }
 
   const download = () => {
-    if (!printReceipt({ ...selected, consultationDate: selected.scheduled_at, method: selected.payment_method || '—', fee: selected.fee })) {
+    if (!printReceipt({ ...selected, consultationDate: selected.scheduled_at, method: selected.payment_method || 'Not paid yet', fee: selected.fee })) {
       setNotice('Your browser blocked the receipt window. Allow pop-ups for this page and try again.')
     }
   }
@@ -140,7 +140,7 @@ export default function PaymentsTab({ bookings, users, providers }) {
               ['Patient Name', selected.patientName],
               ['Doctor Name', selected.doctorName],
               ['Consultation Date', formatDate(selected.scheduled_at)],
-              ['Payment Method', selected.payment_method || '—'],
+              ['Payment Method', selected.payment_method || 'Not paid yet'],
               ['Platform Commission (15%)', formatPeso(selected.commission)],
               ['Transaction Date', formatDateTime(selected.created_at ?? selected.scheduled_at)],
             ].map(([label, value]) => (

@@ -45,8 +45,6 @@ function groupLabel(date: Date, language: Language, t: Translate) {
   return plainDay(date, language, t).toUpperCase();
 }
 
-const HISTORY_PAGE_SIZE = 10;
-
 // One key per calendar day in the phone's time zone, e.g. "2026-10-17", for the date filter.
 function dayKey(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -57,7 +55,6 @@ export default function GlucoseLogScreen() {
   const { t, label, language } = useT();
   const { uid } = useAuth();
   const [entries, setEntries] = useState<GlucoseLogEntry[]>([]);
-  const [expanded, setExpanded] = useState(false);
   const [modalVisible, setModalVisible] = useState(false);
   const [editing, setEditing] = useState<GlucoseLogEntry | null>(null);
   // The calendar button: show only one day's readings (null = every day). Only days that have readings are offered,
@@ -88,17 +85,16 @@ export default function GlucoseLogScreen() {
   const shown = useMemo(() => (day ? entries.filter((entry) => entry.loggedAt && dayKey(entry.loggedAt) === day) : entries), [entries, day]);
 
   const groups = useMemo(() => {
-    // A filtered day is shown in full; the unfiltered history starts with the latest readings.
-    const visible = expanded || day ? shown : shown.slice(0, HISTORY_PAGE_SIZE);
+    // The whole history is shown, newest first (the old "See All" button was removed after team QA, 2026-12-06).
     const result: { label: string; items: GlucoseLogEntry[] }[] = [];
-    for (const entry of visible) {
+    for (const entry of shown) {
       const heading = entry.loggedAt ? groupLabel(entry.loggedAt, language, t) : t('glucose.undated');
       const last = result[result.length - 1];
       if (last && last.label === heading) last.items.push(entry);
       else result.push({ label: heading, items: [entry] });
     }
     return result;
-  }, [shown, expanded, day, language, t]);
+  }, [shown, language, t]);
 
   // Editing an existing reading just closes the sheet — the interpretation
   // screen is for a reading the patient has only just taken.
@@ -160,9 +156,6 @@ export default function GlucoseLogScreen() {
 
         <View style={styles.historyHeader}>
           <Text style={styles.historyTitle}>{t('glucose.history')}</Text>
-          {!expanded && !day && entries.length > HISTORY_PAGE_SIZE ? (
-            <Pressable accessibilityRole="button" onPress={() => setExpanded(true)}><Text style={styles.seeAll}>{t('glucose.seeAll')}</Text></Pressable>
-          ) : null}
         </View>
 
         {dayLabel ? (
@@ -276,7 +269,6 @@ const styles = StyleSheet.create({
   avgUnit: { color: homeColors.textFaint, fontFamily: Brand.font.regular, fontSize: 14 },
   historyHeader: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between', marginTop: 32 },
   historyTitle: { color: '#0F172A', fontFamily: Brand.font.bold, fontSize: 20 },
-  seeAll: { color: homeColors.green, fontFamily: Brand.font.bold, fontSize: 14 },
   group: { gap: 12, marginTop: 16 },
   groupLabel: { color: homeColors.textFaint, fontFamily: Brand.font.bold, fontSize: 12, letterSpacing: 1.2, paddingLeft: 4, textTransform: 'uppercase' },
   entryCard: { alignItems: 'center', backgroundColor: homeColors.card, borderColor: homeColors.border, borderRadius: 24, borderWidth: 1, flexDirection: 'row', justifyContent: 'space-between', padding: 20, shadowColor: '#000', shadowOffset: { height: 1, width: 0 }, shadowOpacity: 0.05, shadowRadius: 2 },

@@ -21,10 +21,10 @@ function GlucoseLogs({ patientId }) {
       {rows.map((log) => (
         <div key={log.id} className="flex items-center justify-between rounded-xl border border-gray-100 px-3 py-2 text-sm">
           <div>
-            <p className="font-bold">{log.reading_mgdl ?? '—'} mg/dL</p>
+            <p className="font-bold">{log.reading_mgdl != null ? `${log.reading_mgdl} mg/dL` : 'No value'}</p>
             <p className="text-xs text-muted">{formatDateTime(log.logged_at)} · {log.context === 'after_meal' ? 'After meal' : 'Before meal'}</p>
           </div>
-          <StatusBadge tone={tone[log.interpretation] ?? 'neutral'}>{log.interpretation ?? '—'}</StatusBadge>
+          <StatusBadge tone={tone[log.interpretation] ?? 'neutral'}>{log.interpretation ?? 'Not classified'}</StatusBadge>
         </div>
       ))}
     </div>
@@ -109,7 +109,7 @@ export default function PatientsTab() {
             <div>
               <p className="mb-2 text-xs font-bold uppercase tracking-wide text-muted">Contact information</p>
               <div className="space-y-2 rounded-2xl border border-gray-100 p-4 text-sm">
-                <p><span className="text-muted">Email address</span><br /><span className="font-bold">{selected.email || '—'}</span></p>
+                <p><span className="text-muted">Email address</span><br /><span className="font-bold">{selected.email || 'Not set'}</span></p>
               </div>
             </div>
 
@@ -118,7 +118,7 @@ export default function PatientsTab() {
               <div className="grid grid-cols-2 gap-3">
                 <div className="rounded-2xl border border-gray-100 p-3 text-sm"><p className="text-xs text-muted">Registration date</p><p className="font-bold">{formatDate(selected.created_at)}</p></div>
                 <div className="rounded-2xl border border-gray-100 p-3 text-sm"><p className="text-xs text-muted">Plan</p><p className="font-bold">{subByUser[selected.id] ?? 'Free'}</p></div>
-                <div className="rounded-2xl border border-gray-100 p-3 text-sm"><p className="text-xs text-muted">Diabetes type</p><p className="font-bold">{selected.diabetes_type || '—'}</p></div>
+                <div className="rounded-2xl border border-gray-100 p-3 text-sm"><p className="text-xs text-muted">Diabetes type</p><p className="font-bold">{selected.diabetes_type || 'Not set'}</p></div>
                 {/* QA ADM-009: a blank answer is "Not answered" (amber), never "None", which reads as "no allergies". */}
                 <div className="rounded-2xl border border-gray-100 p-3 text-sm"><p className="text-xs text-muted">Allergies</p><p className={String(selected.allergies ?? '').trim() ? 'font-bold' : 'font-bold text-amber-800'}>{allergyLabel(selected.allergies)}</p></div>
               </div>

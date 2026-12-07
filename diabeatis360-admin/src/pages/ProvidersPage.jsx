@@ -134,9 +134,9 @@ export default function ProvidersPage() {
 
   const columns = [
     { key: 'name', header: 'Provider', render: (d) => (<div><p className="font-bold">{withCredentials(d.full_name || 'Unnamed', d.credentials)}</p><p className="text-xs text-muted">{d.email || d.id}</p></div>) },
-    { key: 'specialty', header: 'Specialty', render: (d) => d.specialty || '—' },
-    { key: 'prc', header: 'PRC license', render: (d) => d.prc_license_number || '—' },
-    { key: 'city', header: 'City', render: (d) => d.city || '—' },
+    { key: 'specialty', header: 'Specialty', render: (d) => d.specialty || 'Not set' },
+    { key: 'prc', header: 'PRC license', render: (d) => d.prc_license_number || 'Not set' },
+    { key: 'city', header: 'City', render: (d) => d.city || 'Not set' },
     { key: 'consults', header: 'Consults', align: 'right', render: (d) => consultsByDoctor[d.id] ?? 0 },
     {
       key: 'status',
@@ -186,9 +186,9 @@ export default function ProvidersPage() {
               <p className="text-xs text-muted">#{selected.id.slice(0, 8).toUpperCase()}</p>
               <div className="mt-2"><StatusBadge tone={selected.is_verified ? 'success' : 'warning'}>{selected.is_verified ? 'Verified' : 'Awaiting verification'}</StatusBadge></div>
               <div className="mt-4 space-y-3 text-sm">
-                <div><p className="text-xs font-bold uppercase text-muted">Specialty</p><p>{selected.specialty || '—'}</p></div>
-                <div><p className="text-xs font-bold uppercase text-muted">Email</p><p className="break-words">{selected.email || '—'}</p></div>
-                <div><p className="text-xs font-bold uppercase text-muted">City</p><p>{selected.city || '—'}</p></div>
+                <div><p className="text-xs font-bold uppercase text-muted">Specialty</p><p>{selected.specialty || 'Not set'}</p></div>
+                <div><p className="text-xs font-bold uppercase text-muted">Email</p><p className="break-words">{selected.email || 'Not set'}</p></div>
+                <div><p className="text-xs font-bold uppercase text-muted">City</p><p>{selected.city || 'Not set'}</p></div>
                 <div><p className="text-xs font-bold uppercase text-muted">Fee</p><p>{formatPeso(selected.consultation_fee)}</p></div>
               </div>
             </div>
@@ -196,9 +196,9 @@ export default function ProvidersPage() {
               <p className="text-xs font-bold uppercase tracking-wide text-muted">Professional credentials</p>
               <div className="mt-2 rounded-2xl border border-gray-100 p-4">
                 <p className="text-xs font-bold uppercase text-muted">PRC license number</p>
-                <p className="mt-1 font-mono text-sm">{selected.prc_license_number || '—'}</p>
+                <p className="mt-1 font-mono text-sm">{selected.prc_license_number || 'Not set'}</p>
                 <p className="mt-3 text-xs font-bold uppercase text-muted">License expiry</p>
-                <p className="mt-1 text-sm">{selected.license_expiry ? formatDate(selected.license_expiry) : '—'}</p>
+                <p className="mt-1 text-sm">{selected.license_expiry ? formatDate(selected.license_expiry) : 'Not set'}</p>
                 {selected.created_by_admin ? <p className="mt-3 text-xs text-muted">Profile created by an admin.</p> : null}
                 {selected.rejection_reason ? <p className="mt-3 rounded-xl bg-red-50 p-3 text-xs text-red-700">Last rejection note: {selected.rejection_reason}</p> : null}
               </div>

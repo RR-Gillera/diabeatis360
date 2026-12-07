@@ -67,7 +67,7 @@ export default function PlansTab({ plans }) {
   const columns = [
     { key: 'name', header: 'Plan', render: (p) => <span className="font-bold">{p.plan_name}</span> },
     { key: 'price', header: 'Price', render: (p) => (Number(p.price) === 0 ? 'Free' : formatPeso(p.price)) },
-    { key: 'duration', header: 'Duration', render: (p) => (Number(p.duration_days) === 0 ? '—' : `${p.duration_days} days`) },
+    { key: 'duration', header: 'Duration', render: (p) => (Number(p.duration_days) === 0 ? 'No expiry' : `${p.duration_days} days`) },
     {
       key: 'actions',
       header: 'Actions',

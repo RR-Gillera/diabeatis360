@@ -9,23 +9,19 @@ export function toDate(value) {
 
 export function formatDate(value) {
   const date = toDate(value)
-  return date ? date.toLocaleDateString('en-PH', { year: 'numeric', month: 'short', day: 'numeric' }) : '—'
+  return date ? date.toLocaleDateString('en-PH', { year: 'numeric', month: 'short', day: 'numeric' }) : 'Not set'
 }
 
 export function formatDateTime(value) {
   const date = toDate(value)
   return date
     ? date.toLocaleString('en-PH', { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
-    : '—'
+    : 'Not set'
 }
 
-/**
- * Award points for display: "—" until the patient has earned any. A plain 0 read as a score of zero
- * (as if they had tried and earned nothing), when it really means nothing has been awarded yet.
- */
+/** Award points for display: 0 until the patient has earned any (team choice 2026-12-06: no "—" anywhere in the panel). */
 export function formatPoints(value) {
-  const points = Number(value ?? 0)
-  return points > 0 ? points.toLocaleString('en-PH') : '—'
+  return Number(value ?? 0).toLocaleString('en-PH')
 }
 
 export function formatPeso(amount) {

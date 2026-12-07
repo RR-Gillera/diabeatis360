@@ -96,7 +96,7 @@ export default function ConversationReview({ report, admin }) {
             {!notes.loading && !notes.data ? <p className="text-muted">The doctor wrote no notes for this consultation.</p> : null}
             {notes.data ? (
               <dl className="grid grid-cols-3 gap-x-3 gap-y-2 rounded-2xl bg-gray-50 p-3">
-                <dt className="text-muted">Diagnosis notes</dt><dd className="col-span-2 whitespace-pre-wrap">{notes.data.summary || '—'}</dd>
+                <dt className="text-muted">Diagnosis notes</dt><dd className="col-span-2 whitespace-pre-wrap">{notes.data.summary || 'No notes written'}</dd>
                 {notes.data.advice ? (<><dt className="text-muted">Advice</dt><dd className="col-span-2 whitespace-pre-wrap">{notes.data.advice}</dd></>) : null}
                 {notes.data.follow_up_at ? (<><dt className="text-muted">Follow-up</dt><dd className="col-span-2">{formatDate(notes.data.follow_up_at)}</dd></>) : null}
               </dl>
