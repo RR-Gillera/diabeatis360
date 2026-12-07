@@ -88,6 +88,11 @@ Legend: **P** = Patient (mobile) · **D** = Doctor (mobile) · **A** = Admin (we
 - Save each generation to AI_Suggestions (+ AI_Suggestions_Foods links for foods used).
 - Free plan limit: 2 generations/day; Premium unlimited (see Subscription).
 - Disclaimer on every AI screen. UT-009, UT-010, IT-002, IT-009.
+- **Doctor check (D67, built 2026-12-07, not a new graded function; the adviser must agree):** a doctor the patient
+  booked approves or rejects each meal/exercise set before the patient sees it; a rejection gives the daily use back.
+  A patient with no booked doctor cannot generate meals or exercises.
+- **Grounding (D68):** meals are built only from Food_Database foods, and the server adds up the nutrition (USDA
+  FoodData Central grams); exercises are free-form with stricter rules, temperature 0.2 and a medicine-word filter.
 
 ## 5. Nutrition Scanner — P
 | Function | P |
@@ -100,6 +105,10 @@ Legend: **P** = Patient (mobile) · **D** = Doctor (mobile) · **A** = Admin (we
   allergen warnings, healthier Filipino alternatives (Figma: AI Nutrition Scanner Camera View,
   Healthier Alternatives). Save to Nutrition_Scans.
 - Handle unreadable/blurred labels gracefully ("Try again in better light").
+- **Checked readings and history (D69, added within this module, no Table 24 change):** a reading whose numbers
+  cannot be right (calories or carbohydrate not read, all 0, sugar/fiber above carbohydrate, too few calories) is
+  refused like a blurry photo (not shown, saved or counted). Saved scans can be opened again from **My Scanned
+  Products** (scanner, Profile, the limit screen); it only reads Nutrition_Scans.
 - Free plan: 3 scans/day. Image storage depends on DECISIONS.md D2. UT-011, UT-012, IT-005.
 - **No barcode scanning.** The adviser-added Product Memory (barcode lookup, shared `Products`, admin review) was
   removed on 2026-11-19 with the adviser's agreement; the scanner reads only the nutrition label. See DECISIONS.md D12.

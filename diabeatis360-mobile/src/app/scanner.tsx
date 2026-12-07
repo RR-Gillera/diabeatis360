@@ -12,7 +12,7 @@ import { PrimaryButton } from '@/components/ui/primary-button';
 import { RoundBackButton } from '@/components/ui/round-back-button';
 import { FREE_LIMITS, PREMIUM_FAIR_USE } from '@/constants/plans';
 import { Brand } from '@/constants/theme';
-import type { LabelAnalysis } from '@/features/ai/types';
+import type { LabelAnalysis, RetakeReason } from '@/features/ai/types';
 import { useAuth } from '@/features/auth/auth-context';
 import { ScanResult } from '@/features/scanner/scan-result';
 import { canUseFeature } from '@/features/subscription/subscription-service';
@@ -31,6 +31,14 @@ function splitDataUrl(value: string): { base64: string; mimeType: 'image/jpeg' |
   return { base64: match ? value.slice(match[0].length) : value, mimeType };
 }
 
+// What the "couldn't read" card says, for each reason the server refused the scan (D69). A server older than D69 sends
+// no reason: then its own message is shown, as before.
+const RETAKE_TEXT = {
+  unreadable: { title: 'scan.cantRead.title', text: 'scan.cantRead.text' },
+  missing: { title: 'scan.cantRead.missingTitle', text: 'scan.cantRead.missingText' },
+  inconsistent: { title: 'scan.cantRead.inconsistentTitle', text: 'scan.cantRead.inconsistentText' },
+} as const;
+
 // Nutrition Scanner (Figma 25:1092 camera, 195:2908 result). The person photographs the nutrition facts label; the
 // photo goes to the analyzeLabel function, which asks Gemini, and is never stored (D2). Free plan: 3 scans a day,
 // enforced on the server. There is no barcode scanning: it was dropped with the adviser (DECISIONS.md D12).
@@ -48,6 +56,7 @@ export default function ScannerScreen() {
   const [phase, setPhase] = useState<Phase>('camera');
   const [analysis, setAnalysis] = useState<Extract<LabelAnalysis, { readable: true }> | null>(null);
   const [message, setMessage] = useState('');
+  const [reason, setReason] = useState<RetakeReason | null>(null);
   const [error, setError] = useState<AiError | null>(null);
   const [usage, setUsage] = useState<{ premium: boolean; left: number; limit: number } | null>(null);
   const [allowed, setAllowed] = useState(true);
@@ -74,6 +83,7 @@ export default function ScannerScreen() {
     setPhase('camera');
     setAnalysis(null);
     setMessage('');
+    setReason(null);
     setError(null);
     refreshUsage();
   };
@@ -92,6 +102,7 @@ export default function ScannerScreen() {
         setPhase('result');
       } else {
         setMessage(result.message);
+        setReason(result.reason ?? null);
         setPhase('retry');
       }
     } catch (value) {
@@ -132,6 +143,12 @@ export default function ScannerScreen() {
             onAlternatives={() => router.push({ pathname: '/healthier-alternatives', params: { id: analysis.scan_id } } as never)}
             onScanAgain={scanAgain}
           />
+          {/* The server saved this scan before answering (Nutrition_Scans), so it is already in the history (D69). */}
+          <View style={styles.savedRow}>
+            <SymbolView name={{ ios: 'checkmark.circle.fill', android: 'check_circle', web: 'check_circle' }} size={14} tintColor={Brand.colors.primary} />
+            <AppText style={styles.savedText}>{t('scan.savedToHistory')}</AppText>
+            <AppText accessibilityRole="link" weight="bold" style={styles.seeAll} onPress={() => router.push('/scan-history')}>{t('scan.seeAll')}</AppText>
+          </View>
           <AppText style={styles.usageLight}>{usageText}</AppText>
         </KeyboardSafeScroll>
       </View>
@@ -151,6 +168,8 @@ export default function ScannerScreen() {
           footer={t('scan.limit.footer')}
           onUpgrade={() => router.push('/subscription')}
         />
+        {/* Out of scans for today, but every earlier scan can still be opened (D69). */}
+        <PrimaryButton title={t('scanHistory.title')} variant="outline" onPress={() => router.push('/scan-history')} />
       </ScrollView>
     );
   }
@@ -161,8 +180,10 @@ export default function ScannerScreen() {
       <View style={[styles.dark, styles.cantRead]}>
         <View style={styles.cantReadCard}>
           <View style={styles.cantReadIcon}><SymbolView name={{ ios: 'exclamationmark.triangle.fill', android: 'warning', web: 'warning' }} size={26} tintColor="#F59E0B" /></View>
-          <AppText weight="extraBold" style={styles.cantReadTitle}>{t('scan.cantRead.title')}</AppText>
-          <AppText style={styles.cantReadText}>{message || t('scan.cantRead.text')}</AppText>
+          <AppText weight="extraBold" style={styles.cantReadTitle}>{t(reason ? RETAKE_TEXT[reason].title : 'scan.cantRead.title')}</AppText>
+          <AppText style={styles.cantReadText}>{reason ? t(RETAKE_TEXT[reason].text) : message || t('scan.cantRead.text')}</AppText>
+          {/* The server gives the day's scan back when it shows nothing (handlers.js analyzeLabel). */}
+          <AppText style={styles.cantReadNote}>{t('scan.cantRead.notCounted')}</AppText>
           <PrimaryButton title={t('scan.retake')} onPress={scanAgain} style={styles.retryButton} />
         </View>
       </View>
@@ -215,9 +236,16 @@ export default function ScannerScreen() {
       <View style={styles.bottomBar}>
         {usageText ? <AppText style={styles.usageDark}>{usageText}</AppText> : null}
         {allowed ? (
-          <Pressable accessibilityRole="button" accessibilityLabel={t('scan.shutter')} accessibilityState={{ disabled: !ready || phase === 'analyzing' }} style={[styles.shutter, (!ready || phase === 'analyzing') && styles.shutterDisabled]} onPress={capture} disabled={!ready || phase === 'analyzing'}>
-            <View style={styles.shutterInner} />
-          </Pressable>
+          <View style={styles.shutterRow}>
+            {/* My Scanned Products (D69), where a gallery button usually sits in a camera app. */}
+            <Pressable accessibilityRole="button" accessibilityLabel={t('scan.history')} style={styles.historyButton} onPress={() => router.push('/scan-history')} hitSlop={8}>
+              <SymbolView name={{ ios: 'clock.arrow.circlepath', android: 'history', web: 'history' }} size={22} tintColor="#FFF" />
+            </Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel={t('scan.shutter')} accessibilityState={{ disabled: !ready || phase === 'analyzing' }} style={[styles.shutter, (!ready || phase === 'analyzing') && styles.shutterDisabled]} onPress={capture} disabled={!ready || phase === 'analyzing'}>
+              <View style={styles.shutterInner} />
+            </Pressable>
+            <View style={styles.sideSpace} />
+          </View>
         ) : (
           <PrimaryButton title={t('scan.upgrade')} onPress={() => router.push('/subscription')} style={styles.upgrade} />
         )}
@@ -271,4 +299,12 @@ const styles = StyleSheet.create({
   cantReadIcon: { alignItems: 'center', backgroundColor: '#FEEFD9', borderRadius: 32, height: 64, justifyContent: 'center', width: 64 },
   cantReadTitle: { fontSize: 19, lineHeight: 25, textAlign: 'center' },
   cantReadText: { color: Brand.colors.textMuted, fontSize: 14, lineHeight: 20, textAlign: 'center' },
+  cantReadNote: { color: Brand.colors.textFaint, fontSize: 12, lineHeight: 17, textAlign: 'center' },
+  savedRow: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'center', marginTop: 16 },
+  savedText: { color: Brand.colors.textMuted, fontSize: 13 },
+  seeAll: { color: Brand.colors.primary, fontSize: 13 },
+  shutterRow: { alignItems: 'center', flexDirection: 'row', gap: 36, justifyContent: 'center' },
+  // The same size as the history button, on the other side of the shutter, so the shutter stays in the middle.
+  sideSpace: { height: 48, width: 48 },
+  historyButton: { alignItems: 'center', backgroundColor: 'rgba(17,24,39,0.6)', borderRadius: 24, height: 48, justifyContent: 'center', width: 48 },
 });

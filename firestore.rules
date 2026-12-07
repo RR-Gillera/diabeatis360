@@ -1068,14 +1068,34 @@ service cloud.firestore {
                     && request.resource.data.glycemic_index is number
                     && request.resource.data.glycemic_index >= 0 && request.resource.data.glycemic_index <= 100
                     && request.resource.data.calories is number && request.resource.data.calories >= 0
-                    && request.resource.data.status in ['active', 'hidden'];
+                    && request.resource.data.status in ['active', 'hidden']
+                    // D68: the AI meal suggestions add up these per-serving grams, so they may be left out or empty (null,
+                    // "—" in the app), but never negative or text.
+                    && okGrams(request.resource.data, 'carbs_g') && okGrams(request.resource.data, 'protein_g')
+                    && okGrams(request.resource.data, 'fiber_g') && okGrams(request.resource.data, 'sugar_g');
       allow delete: if isAdmin();
+    }
+    // A food's nutrient (D68): missing, null, or a number of grams from 0 to 1000.
+    function okGrams(data, key) {
+      return !(key in data) || data[key] == null || (data[key] is number && data[key] >= 0 && data[key] <= 1000);
     }
 
     match /AI_Suggestions/{suggestionId} {
-      // A person's generated suggestions are private to them (and admins for reports).
-      allow read: if signedIn() && (resource.data.user_id == request.auth.uid || isAdmin());
-      // Created only by the generateRecommendations Cloud Function (Admin SDK), never by an app.
+      // A person's generated suggestions are private to them (and admins for reports). D67: their doctors (a verified
+      // doctor they shared their profile with by booking, Care_Links, the same people who see their readings) read them
+      // too, to review meal and exercise suggestions. The patient's own copy holds the suggestions (`response`) only
+      // after a doctor approved them; until then they are in AI_Suggestion_Drafts below.
+      allow read: if signedIn() && (resource.data.user_id == request.auth.uid || isAdmin() || canSeePatient(resource.data.user_id));
+      // Created and reviewed only by the server (generateRecommendations, reviewSuggestion; Admin SDK), never by an app.
+      allow create, update, delete: if false;
+    }
+
+    // D67: "AI_Suggestion_Drafts/{suggestionId}" holds a meal or exercise suggestion while it waits for the doctor (and
+    // a rejected one, for the admins' records). Firestore rules can hide a whole document but not one field, so the
+    // suggestions live here, where the PATIENT CANNOT READ THEM, until a doctor approves them. Only the patient's doctors
+    // (the same canSeePatient as their readings) and admins read it; only the server writes it.
+    match /AI_Suggestion_Drafts/{suggestionId} {
+      allow read: if signedIn() && (isAdmin() || canSeePatient(resource.data.user_id));
       allow create, update, delete: if false;
     }
 

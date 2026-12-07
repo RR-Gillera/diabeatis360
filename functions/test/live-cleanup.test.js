@@ -82,13 +82,21 @@ test('the food seed adds the Philippine foods once, as active, and never overwri
 
   const first = await seedFoods(db, { apply: true, now: Timestamp.now() })
   assert.equal(first.added.length, foods.length - 1)
-  assert.deepEqual(first.kept, ['ph-mango'])
+  // D68: the existing mango gets only the nutrients it lacks; everything the admin set stays.
+  assert.deepEqual(first.filled, ['ph-mango'])
   const rice = (await db.doc('Food_Database/ph-white-rice').get()).data()
   assert.equal(rice.status, 'active')
   assert.equal(rice.added_by_admin_id, 'admin1')
-  assert.equal((await db.doc('Food_Database/ph-mango').get()).data().food_name, 'Mango (edited by admin)', 'admin edit untouched')
+  assert.equal(rice.carbs_g, 44.5)
+  const mango = (await db.doc('Food_Database/ph-mango').get()).data()
+  assert.equal(mango.food_name, 'Mango (edited by admin)', 'admin edit untouched')
+  assert.equal(mango.calories, 100, 'admin calories untouched')
+  assert.equal(mango.status, 'hidden')
+  assert.equal(mango.carbs_g, foods.find((food) => food.id === 'ph-mango').carbs_g, 'missing nutrients filled in')
 
   const again = await seedFoods(db, { apply: true, now: Timestamp.now() })
   assert.equal(again.added.length, 0, 'running it again adds nothing')
+  assert.equal(again.filled.length, 0, 'and fills nothing twice')
+  assert.equal(again.kept.length, foods.length)
   assert.equal((await db.collection('Food_Database').get()).size, foods.length)
 })

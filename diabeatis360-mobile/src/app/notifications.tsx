@@ -24,6 +24,7 @@ const kindStyle = {
   report_update: { color: '#64748B', background: '#EEF1F5', icon: 'exclamationmark.bubble.fill', iconAndroid: 'report' },
   // Doctors only (D62); listed so every type has a look, as `satisfies` below requires.
   wallet_update: { color: '#64748B', background: '#EEF1F5', icon: 'creditcard.fill', iconAndroid: 'account_balance_wallet' },
+  ai_review: { color: homeColors.green, background: homeColors.greenTint, icon: 'checkmark.seal.fill', iconAndroid: 'verified' },
 } as const satisfies Record<NotificationType, { color: string; background: string; icon: string; iconAndroid: string }>;
 
 
@@ -55,6 +56,8 @@ export default function NotificationsScreen() {
     else if (entry.type === 'glucose_alert') router.push('/booking/find-doctor');
     else if (entry.type === 'guardian_verification') router.push('/profile');
     else if (entry.type === 'report_update') router.push('/report-problem');
+    // D67: the doctor's decision on AI suggestions opens the meal or exercise screen it was about.
+    else if (entry.type === 'ai_review') router.push(entry.relatedId === 'exercise' ? '/exercise-tips' : '/meal-suggestions');
     // An announcement has no screen of its own, so its full text opens in a pop-up.
     else if (entry.type === 'announcement') setReading({ message: entry.message, sentAt: entry.sentAt });
   };

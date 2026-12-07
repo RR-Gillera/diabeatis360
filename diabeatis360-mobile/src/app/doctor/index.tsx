@@ -11,6 +11,7 @@ import { initialsOf } from '@/features/booking/appointment-tabs';
 import { subscribeToBookingsForProvider } from '@/features/booking/booking-service';
 import { formatApptTime, formatFee, shortApptDay } from '@/features/booking/booking-ui';
 import { manilaDayKey } from '@/features/booking/manila-time';
+import { subscribeToReviewQueue } from '@/features/doctor/ai-review-service';
 import { isAvailableAt } from '@/features/doctor/available-now';
 import { subscribeToDoctorProfile } from '@/features/doctor/doctor-service';
 import { dailyEarnings, dashboardStats, startsIn } from '@/features/doctor/doctor-stats';
@@ -46,6 +47,8 @@ export default function DoctorHomeScreen() {
   const [profile, setProfile] = useState<DoctorProfile | null>(null);
   const [activity, setActivity] = useState<NotificationEntry[]>([]);
   const [failed, setFailed] = useState(false);
+  // AI meal and exercise suggestions waiting for this doctor (D67).
+  const [toReview, setToReview] = useState(0);
 
   useEffect(() => {
     if (!uid) return;
@@ -58,6 +61,10 @@ export default function DoctorHomeScreen() {
   useEffect(() => {
     if (!uid) return;
     return subscribeToNotifications(uid, setActivity, () => {});
+  }, [uid]);
+  useEffect(() => {
+    if (!uid) return;
+    return subscribeToReviewQueue(uid, (requests) => setToReview(requests.length), () => {});
   }, [uid]);
 
   // The clock moves once a minute, so "In 15 mins" and "Available now" stay true while the dashboard is left open.
@@ -159,6 +166,20 @@ export default function DoctorHomeScreen() {
           </Pressable>
         ) : null}
 
+        {/* D67: patients see AI suggestions only after a doctor checks them, so waiting ones are shown first thing. */}
+        {toReview > 0 ? (
+          <Pressable accessibilityRole="button" style={[styles.alert, styles.alertReview]} onPress={() => router.push('/doctor/ai-reviews' as Href)}>
+            <View style={[styles.alertIcon, styles.alertIconReview]}>
+              <SymbolView name={{ ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' }} size={16} tintColor={homeColors.green} />
+            </View>
+            <View style={styles.alertCopy}>
+              <Text style={styles.alertTitle}>{toReview === 1 ? t('doctor.aiReview.cardOne') : t('doctor.aiReview.cardMany', { count: toReview })}</Text>
+              <Text style={styles.alertText}>{t('doctor.aiReview.cardText')}</Text>
+            </View>
+            <SymbolView name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }} size={16} tintColor={homeColors.textFaint} />
+          </Pressable>
+        ) : null}
+
         <View style={styles.grid}>
           <StatCard tone={TONES.blue} icon="calendar" iconAndroid="calendar_month" label={t('doctor.stat.today')} value={show(stats.today)}
             corner={<Text style={styles.todayTag}>{t('doctor.stat.todayTag')}</Text>} />
@@ -234,6 +255,10 @@ export default function DoctorHomeScreen() {
             <View style={styles.quickIcon}><SymbolView name={{ ios: 'person.2.fill', android: 'groups', web: 'groups' }} size={18} tintColor={homeColors.green} /></View>
             <Text style={styles.quickText}>{t('doctor.myPatients')}</Text>
           </Pressable>
+          <Pressable accessibilityRole="button" style={styles.quickCard} onPress={() => router.push('/doctor/ai-reviews' as Href)}>
+            <View style={styles.quickIcon}><SymbolView name={{ ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' }} size={18} tintColor={homeColors.green} /></View>
+            <Text style={styles.quickText}>{t('doctor.aiReview.quick')}</Text>
+          </Pressable>
         </View>
       </ScrollView>
       <DoctorBottomNav active="home" />
@@ -280,6 +305,8 @@ const styles = StyleSheet.create({
   alert: { alignItems: 'center', backgroundColor: 'rgba(251, 146, 60, 0.08)', borderRadius: 16, flexDirection: 'row', gap: 12, marginHorizontal: 24, marginTop: 20, padding: 16 },
   alertIcon: { alignItems: 'center', backgroundColor: 'rgba(251, 146, 60, 0.14)', borderRadius: 16, height: 32, justifyContent: 'center', width: 32 },
   alertDanger: { backgroundColor: '#FBE6E9' },
+  alertReview: { backgroundColor: '#F6FBF1' },
+  alertIconReview: { backgroundColor: '#ECF5E1' },
   alertIconDanger: { backgroundColor: 'rgba(217, 54, 79, 0.14)' },
   alertCopy: { flex: 1 },
   alertTitle: { color: '#0F172A', fontFamily: Brand.font.extraBold, fontSize: 14 },

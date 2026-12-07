@@ -590,8 +590,43 @@ const without = (data, key) => Object.fromEntries(Object.entries(data).filter(([
   await deny('client edits an AI suggestion', updateDoc(doc(p1, 'AI_Suggestions/s1'), { response: 'tampered' }));
   await allow('owner reads own AI suggestions', getDocs(query(collection(p1, 'AI_Suggestions'), where('user_id', '==', 'p1'))));
   await deny('another patient reads them', getDocs(query(collection(p2, 'AI_Suggestions'), where('user_id', '==', 'p1'))));
+  // ---- D67: the doctor reviews meal and exercise suggestions before the patient sees them. p1 booked d1 (seeded above);
+  // d2 is not verified; pNoLink never booked anyone.
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const admin = ctx.firestore();
+    await setDoc(doc(admin, 'AI_Suggestions/pending1'), { user_id: 'p1', suggestion_type: 'meal', review_status: 'pending' });
+    await setDoc(doc(admin, 'AI_Suggestion_Drafts/pending1'), { user_id: 'p1', suggestion_type: 'meal', response: '[{"name":"x"}]' });
+    await setDoc(doc(admin, 'AI_Suggestions/p2meal'), { user_id: 'pNoLink', suggestion_type: 'meal', review_status: 'pending' });
+    await setDoc(doc(admin, 'AI_Suggestion_Drafts/p2meal'), { user_id: 'pNoLink', suggestion_type: 'meal', response: '[]' });
+  });
+  await deny('D67: the patient cannot read the suggestions while they wait for the doctor', getDoc(doc(p1, 'AI_Suggestion_Drafts/pending1')));
+  await allow('D67: the patient sees that a request is waiting (no suggestions in it)', getDoc(doc(p1, 'AI_Suggestions/pending1')));
+  await allow('D67: their doctor reads the waiting suggestions', getDoc(doc(d1, 'AI_Suggestion_Drafts/pending1')));
+  await allow('D67: their doctor lists the patient\'s suggestions (the query names the patient)', getDocs(query(collection(d1, 'AI_Suggestions'), where('user_id', '==', 'p1'))));
+  await deny('D67: a doctor the patient did not book cannot read their draft', getDoc(doc(d1, 'AI_Suggestion_Drafts/p2meal')));
+  await deny('D67: ... nor list their suggestions', getDocs(query(collection(d1, 'AI_Suggestions'), where('user_id', '==', 'pNoLink'))));
+  await deny('D67: an unverified doctor cannot read a draft', getDoc(doc(d2, 'AI_Suggestion_Drafts/pending1')));
+  await deny('D67: another patient cannot read a draft', getDoc(doc(p2, 'AI_Suggestion_Drafts/pending1')));
+  await allow('D67: an admin reads a draft (records of rejected suggestions)', getDoc(doc(a1, 'AI_Suggestion_Drafts/pending1')));
+  await deny('D67: the doctor cannot approve from the app (only the server reviews)', updateDoc(doc(d1, 'AI_Suggestions/pending1'), { review_status: 'approved', response: '[]' }));
+  await deny('D67: the patient cannot approve their own', updateDoc(doc(p1, 'AI_Suggestions/pending1'), { review_status: 'approved' }));
+  await deny('D67: nobody writes a draft from an app', setDoc(doc(d1, 'AI_Suggestion_Drafts/pending1'), { user_id: 'p1', response: '[]' }));
+  await deny('D67: the patient cannot delete the draft to dodge the review', deleteDoc(doc(p1, 'AI_Suggestion_Drafts/pending1')));
+
+  // ---- D68: the food list's nutrients (the AI meal numbers are added up from them)
+  await allow('D68: admin adds a food with its nutrients', setDoc(doc(a1, 'Food_Database/withGrams'), newFood({ carbs_g: 28.2, protein_g: 2.7, fiber_g: 0.4, sugar_g: null })));
+  await allow('D68: a food without them is still valid (shown as "—")', setDoc(doc(a1, 'Food_Database/noGrams'), newFood()));
+  await deny('D68: negative grams', setDoc(doc(a1, 'Food_Database/negGrams'), newFood({ carbs_g: -1 })));
+  await deny('D68: grams as text', setDoc(doc(a1, 'Food_Database/textGrams'), newFood({ protein_g: '12' })));
+  await deny('D68: an impossible amount', setDoc(doc(a1, 'Food_Database/hugeGrams'), newFood({ sugar_g: 5000 })));
+
   await allow('owner reads own scan', getDoc(doc(p1, 'Nutrition_Scans/n1')));
   await deny('another patient reads that scan', getDoc(doc(p2, 'Nutrition_Scans/n1')));
+  // D69: My Scanned Products lists the person's own scans with one `where`.
+  await allow('D69: owner lists own scans', getDocs(query(collection(p1, 'Nutrition_Scans'), where('user_id', '==', 'p1'))));
+  await deny('D69: another patient lists those scans', getDocs(query(collection(p2, 'Nutrition_Scans'), where('user_id', '==', 'p1'))));
+  await deny('D69: listing every scan without the owner filter', getDocs(collection(p1, 'Nutrition_Scans')));
+  await deny('D69: the owner cannot delete a scan (only the AI server writes them)', deleteDoc(doc(p1, 'Nutrition_Scans/n1')));
   // ---- video calls (D11): Calls/{bookingId}, bConfirmed = patient p1 + doctor d1
   const newCall = (over = {}) => ({ booking_id: 'bConfirmed', caller_id: 'p1', callee_id: 'd1', status: 'ringing', room: 'r00m-token-0123456789', created_at: serverTimestamp(), ended_at: null, ...over });
   await allow('patient starts a call on a confirmed booking', setDoc(doc(p1, 'Calls/bConfirmed'), newCall()));

@@ -25,6 +25,26 @@ test('every name carries its serving, and every row names its source', () => {
   }
 })
 
+test('D68: every food carries carbs, protein, fiber and sugar from USDA (a number, or null when USDA has none)', () => {
+  for (const food of foods) {
+    for (const key of ['carbs_g', 'protein_g', 'fiber_g', 'sugar_g']) {
+      const value = food[key]
+      assert.ok(value === null || (Number.isFinite(value) && value >= 0), `${food.id} ${key}`)
+    }
+    assert.ok(Number.isInteger(food.fdc_id) && food.fdc_id > 100000, `${food.id} names its USDA entry`)
+    // Carbohydrate is never null for these foods, and sugar can never be more than the carbohydrate it is part of.
+    assert.ok(food.carbs_g !== null, `${food.id} carbs`)
+    if (food.sugar_g !== null) assert.ok(food.sugar_g <= food.carbs_g, `${food.id} sugar > carbs`)
+  }
+})
+
+test('D68: the USDA anchors (per serving) match the database entries', () => {
+  const byId = Object.fromEntries(foods.map((food) => [food.id, food]))
+  assert.equal(byId['ph-white-rice'].carbs_g, 44.5) // FDC 168878, 28.17 g per 100 g x 158 g
+  assert.equal(byId['ph-monggo'].fiber_g, 7.6) // FDC 174257
+  assert.equal(byId['ph-chicken'].protein_g, 31) // FDC 171477
+})
+
 test('ids are unique and fixed (ph-...), so running the seed twice adds nothing twice', () => {
   const ids = foods.map((food) => food.id)
   assert.equal(new Set(ids).size, ids.length)

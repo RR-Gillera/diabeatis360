@@ -4,9 +4,11 @@ import { useAuth } from '../../auth/AuthContext'
 import DataTable, { Tabs } from '../../components/DataTable'
 import { Button, ConfirmDialog, Modal, Notice, SearchInput, SelectField, StatusBadge, TextField } from '../../components/ui'
 import { useCollection } from '../../lib/useCollection'
-import { createFood, deleteFood, foodCategories, setFoodStatus, updateFood } from '../../services/foodDatabase'
+import { createFood, deleteFood, foodCategories, gramFields, setFoodStatus, updateFood } from '../../services/foodDatabase'
 
-const emptyForm = { name: '', glycemicIndex: '', category: foodCategories[0], calories: '' }
+const emptyForm = { name: '', glycemicIndex: '', category: foodCategories[0], calories: '', carbsG: '', proteinG: '', fiberG: '', sugarG: '' }
+// A stored gram value as form text: null or missing (not known) becomes an empty box.
+const gramText = (value) => (typeof value === 'number' ? String(value) : '')
 
 // Food Database CRUD (manuscript UT-A008 add, UT-A009 edit, UT-A010 delete). Grounds the AI meal prompts —
 // functions/lib/prompts.js reads this collection directly when generating meal suggestions.
@@ -33,7 +35,7 @@ export default function FoodDatabaseTab() {
   const openAdd = () => { setEditing(null); setForm(emptyForm); setError(''); setModalOpen(true) }
   const openEdit = (food) => {
     setEditing(food)
-    setForm({ name: food.food_name ?? '', glycemicIndex: String(food.glycemic_index ?? ''), category: food.category ?? foodCategories[0], calories: String(food.calories ?? '') })
+    setForm({ name: food.food_name ?? '', glycemicIndex: String(food.glycemic_index ?? ''), category: food.category ?? foodCategories[0], calories: String(food.calories ?? ''), carbsG: gramText(food.carbs_g), proteinG: gramText(food.protein_g), fiberG: gramText(food.fiber_g), sugarG: gramText(food.sugar_g) })
     setError('')
     setModalOpen(true)
   }
@@ -53,6 +55,15 @@ export default function FoodDatabaseTab() {
     if (Number.isNaN(calories) || calories < 0) {
       setError('Calories must be zero or more.')
       return
+    }
+    // The gram boxes are optional (D68); a filled one must be 0-1000, the same limit as firestore.rules.
+    for (const { key, label } of gramFields) {
+      const text = String(form[key] ?? '').trim()
+      const grams = Number(text)
+      if (text !== '' && (Number.isNaN(grams) || grams < 0 || grams > 1000)) {
+        setError(`${label.replace(' (g)', '')} must be a number from 0 to 1000 grams, or left empty.`)
+        return
+      }
     }
     setBusy(true)
     setError('')
@@ -96,9 +107,9 @@ export default function FoodDatabaseTab() {
 
   const columns = [
     { key: 'name', header: 'Food', render: (f) => <span className="font-bold">{f.food_name}</span> },
-    { key: 'category', header: 'Category', render: (f) => f.category || '—' },
-    { key: 'gi', header: 'Glycemic index', align: 'right', render: (f) => f.glycemic_index ?? '—' },
-    { key: 'calories', header: 'Calories', align: 'right', render: (f) => f.calories ?? '—' },
+    { key: 'category', header: 'Category', render: (f) => f.category || 'Uncategorized' },
+    { key: 'gi', header: 'Glycemic index', align: 'right', render: (f) => f.glycemic_index ?? 'Not set' },
+    { key: 'calories', header: 'Calories', align: 'right', render: (f) => f.calories ?? 'Not set' },
     { key: 'status', header: 'Status', render: (f) => <StatusBadge tone={f.status === 'hidden' ? 'neutral' : 'success'}>{f.status === 'hidden' ? 'Hidden' : 'Active'}</StatusBadge> },
     {
       key: 'actions', header: '', align: 'right',
@@ -131,6 +142,12 @@ export default function FoodDatabaseTab() {
           <div className="grid grid-cols-2 gap-4">
             <TextField label="Glycemic index (0-100)" type="number" min="0" max="100" value={form.glycemicIndex} onChange={(e) => setForm({ ...form, glycemicIndex: e.target.value })} />
             <TextField label="Calories" type="number" min="0" value={form.calories} onChange={(e) => setForm({ ...form, calories: e.target.value })} />
+          </div>
+          <p className="text-xs text-gray-500">Per serving, optional. Leave empty if not known. The app adds these up for each AI meal (D68).</p>
+          <div className="grid grid-cols-2 gap-4">
+            {gramFields.map(({ key, label }) => (
+              <TextField key={key} label={label} type="number" min="0" max="1000" step="0.1" value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} />
+            ))}
           </div>
           {error ? <Notice>{error}</Notice> : null}
           <Button type="submit" className="w-full" disabled={busy}>{busy ? 'Saving…' : editing ? 'Save Changes' : 'Add Food'}</Button>

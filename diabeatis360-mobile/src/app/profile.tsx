@@ -126,6 +126,7 @@ export default function ProfileScreen() {
         <View style={styles.menu}>
           <MenuRow icon={{ ios: 'person.text.rectangle', android: 'manage_accounts' }} title={t('profile.menu.edit')} onPress={() => router.push('/health-profile')} />
           <MenuRow icon={{ ios: 'fork.knife', android: 'restaurant' }} title={t('profile.menu.diet')} subtitle={diet ? dietLine : undefined} onPress={() => router.push('/dietary-preference')} />
+          <MenuRow icon={{ ios: 'doc.text.viewfinder', android: 'document_scanner' }} title={t('profile.menu.scans')} onPress={() => router.push('/scan-history')} />
           <MenuRow icon={{ ios: 'character.bubble', android: 'translate' }} title={t('profile.menu.language')} subtitle={language} onPress={() => router.push('/language-settings')} />
           <MenuRow icon={{ ios: 'bell.fill', android: 'notifications' }} title={t('profile.menu.notifications')} subtitle={reminderStatus} onPress={() => router.push('/notification-settings')} />
           <MenuRow icon={{ ios: 'person.2.fill', android: 'family_restroom' }} title={t('family.title')} subtitle={(familyCount === 0 ? t('family.menuNone') : familyCount === 1 ? t('family.menuOne') : t('family.menuTwo')).toUpperCase()} onPress={() => router.push('/family-contacts')} />

@@ -16,10 +16,16 @@ const skip = ready ? false : 'run inside: firebase emulators:exec --only auth,fi
 const PROJECT = 'demo-diabeatis360'
 process.env.GCLOUD_PROJECT = PROJECT
 
+// D68: meals are built from Food_Database foods by id; the server adds up the numbers.
+const FOODS = {
+  'e2e-chicken': { food_name: 'Grilled chicken breast, skinless (100 g)', glycemic_index: 0, category: 'Protein', calories: 165, carbs_g: 0, protein_g: 31, fiber_g: 0, sugar_g: 0, status: 'active' },
+  'e2e-papaya': { food_name: 'Papaya (1 cup cubes, 145 g)', glycemic_index: 56, category: 'Fruits', calories: 62, carbs_g: 15.7, protein_g: 0.7, fiber_g: 2.5, sugar_g: 11.3, status: 'active' },
+  'e2e-bangus': { food_name: 'Bangus / milkfish, grilled (100 g)', glycemic_index: 0, category: 'Protein', calories: 190, carbs_g: 0, protein_g: 26.3, fiber_g: 0, sugar_g: 0, status: 'active' },
+}
 const meals = { items: [
-  { name: 'Chicken Tinola', tagline: 'Light soup', calories: 250, protein_g: 28, carbs_g: 12, fiber_g: 3, sugar_g: 4, insight: 'Low sugar', ingredients: ['chicken', 'papaya', 'ginger'] },
-  { name: 'Kare-kare', tagline: 'Peanut stew', calories: 520, protein_g: 30, carbs_g: 30, fiber_g: 4, sugar_g: 5, insight: 'rich', ingredients: ['oxtail', 'peanut sauce'] },
-  { name: 'Grilled Bangus', tagline: 'Fish', calories: 300, protein_g: 32, carbs_g: 8, fiber_g: 1, sugar_g: 1, insight: 'Lean protein', ingredients: ['bangus', 'tomato'] },
+  { name: 'Chicken Tinola', tagline: 'Light soup', insight: 'Low sugar', foods: [{ food_id: 'e2e-chicken', servings: 1 }, { food_id: 'e2e-papaya', servings: 1 }], seasonings: ['ginger'], photo: 'tinola' },
+  { name: 'Kare-kare', tagline: 'Peanut stew', insight: 'rich', foods: [{ food_id: 'e2e-chicken', servings: 1 }], seasonings: ['peanut sauce'], photo: 'rice_plate' },
+  { name: 'Grilled Bangus', tagline: 'Fish', insight: 'Lean protein', foods: [{ food_id: 'e2e-bangus', servings: 1 }], seasonings: ['tomato'], photo: 'fish' },
 ] }
 const exercises = { items: [{ name: 'Brisk walk', description: 'Easy pace', duration_minutes: 20, intensity: 'light', caution: 'Stop if dizzy' }] }
 const label = {
@@ -55,6 +61,7 @@ before(async () => {
     analyzeLabel: require('../api/analyzeLabel'),
     joinCall: require('../api/joinCall'),
     predictRisk: require('../api/predictRisk'),
+    reviewSuggestion: require('../api/reviewSuggestion'),
   }
   host = http.createServer((req, res) => {
     const name = (req.url || '').replace(/^\/api\//, '').split('?')[0]
@@ -71,6 +78,9 @@ before(async () => {
   const runtime = require('../server/runtime')
   db = runtime.db()
   Timestamp = require('firebase-admin/firestore').Timestamp
+  await Promise.all(Object.entries(FOODS).map(([id, food]) => db.doc(`Food_Database/${id}`).set(food)))
+  // The doctor the test patients have booked, so their AI suggestions have someone to review them (D67).
+  await db.doc('Providers/e2e-reviewer').set({ full_name: 'Dr Reviewer', is_verified: true, is_active: true })
 
   // The real Firebase client SDK, signed in through the Auth emulator, exactly like the app.
   const { initializeApp } = require('firebase/app')
@@ -134,26 +144,52 @@ after(async () => {
 
 const failure = async (promise) => { try { await promise; return null } catch (error) { return error } }
 let n = 0
+// The patient booked a doctor (Care_Links), so a doctor can review their AI suggestions (D67).
+const linkDoctor = (uid, providerId = 'e2e-reviewer') =>
+  db.doc(`Care_Links/${providerId}_${uid}`).set({ provider_id: providerId, patient_id: uid, booking_id: `e2e-${uid}`, updated_at: Timestamp.now() })
+// Stands in for the doctor where a test is about something else: approves what is waiting, so the next request may go.
+const approveWaiting = async (uid) => {
+  const waiting = await db.collection('AI_Suggestions').where('user_id', '==', uid).get()
+  await Promise.all(waiting.docs.filter((doc) => doc.get('review_status') === 'pending').map((doc) => doc.ref.update({ review_status: 'approved' })))
+}
 async function patient({ reading = 110, allergies = 'peanuts' } = {}) {
   const uid = await client.signUp(`e2e${Date.now()}${n++}@test.com`)
   await db.doc(`Users/${uid}`).set({ full_name: 'E2E', diabetes_type: 'Type 2', allergies, language_preference: 'English' })
   await db.collection('Glucose_Logs').add({ patient_id: uid, reading_mgdl: reading, context: 'before_meal', logged_at: Timestamp.now() })
+  await linkDoctor(uid)
   return uid
 }
 
-test('meals through Vercel: allergen removed, saved for this user', { skip }, async () => {
-  const uid = await patient()
+test('meals through Vercel: kept for the doctor, who approves them through Vercel; allergen removed, numbers from the food list (D67, D68)', { skip }, async () => {
+  const patientId = await patient()
   const result = await client.call('generateRecommendations', { kind: 'meal' })
   assert.equal(result.blocked, false)
-  assert.deepEqual(result.items.map((meal) => meal.name), ['Chicken Tinola', 'Grilled Bangus'])
-  const saved = await db.collection('AI_Suggestions').where('user_id', '==', uid).get()
+  assert.equal(result.pending, true)
+  assert.deepEqual(result.items, [], 'nothing reaches the app before the review')
+  const saved = await db.collection('AI_Suggestions').where('user_id', '==', patientId).get()
   assert.equal(saved.size, 1)
+  assert.equal(saved.docs[0].get('review_status'), 'pending')
+
+  // The patient cannot approve their own (they are not a doctor) ...
+  const own = await failure(client.call('reviewSuggestion', { suggestionId: saved.docs[0].id, decision: 'approve' }))
+  assert.equal(own && own.code, 'functions/permission-denied')
+  // ... their booked doctor can, signed in on the real client.
+  const doctorId = await client.signUp(`e2e-doctor${Date.now()}@test.com`)
+  await db.doc(`Providers/${doctorId}`).set({ full_name: 'Dr Lim', is_verified: true, is_active: true })
+  await linkDoctor(patientId, doctorId)
+  assert.deepEqual(await client.call('reviewSuggestion', { suggestionId: saved.docs[0].id, decision: 'approve', note: 'Good choices.' }), { status: 'approved' })
+  const approved = (await db.doc(`AI_Suggestions/${saved.docs[0].id}`).get()).data()
+  const items = JSON.parse(approved.response)
+  assert.deepEqual(items.map((meal) => meal.name), ['Chicken Tinola', 'Grilled Bangus'])
+  assert.equal(items[0].calories, 165 + 62)
+  assert.equal(approved.reviewer_name, 'Dr. Lim')
 })
 
 test('exercise through Vercel, then the Free plan refuses the third generation of the day (429)', { skip }, async () => {
-  await patient()
+  const uid = await patient()
   await client.call('generateRecommendations', { kind: 'exercise' })
   await client.call('generateRecommendations', { kind: 'meal' })
+  await approveWaiting(uid) // one request of each kind waits for the doctor at a time (D67)
   const error = await failure(client.call('generateRecommendations', { kind: 'meal' }))
   assert.equal(error && error.code, 'functions/resource-exhausted')
   assert.match(error.message, /free AI suggestions/)
@@ -187,6 +223,7 @@ test('an account whose email is not confirmed is refused by every AI endpoint; n
 test('the same account works once its email is confirmed: link tapped, then the sign-in token renewed (D21)', { skip }, async () => {
   const uid = await client.signUp(`later${Date.now()}@test.com`, { verified: false })
   await db.doc(`Users/${uid}`).set(profile)
+  await linkDoctor(uid)
   assert.equal((await failure(client.call('generateRecommendations', { kind: 'exercise' }))).code, 'functions/permission-denied')
 
   // The link is tapped, but the phone still holds the sign-in token it was given BEFORE the email was confirmed. That token

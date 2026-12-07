@@ -52,6 +52,16 @@ export function requestLabelAnalysis(imageBase64: string, mimeType: 'image/jpeg'
   return call<{ imageBase64: string; mimeType: string }, LabelAnalysis>('analyzeLabel', { imageBase64, mimeType });
 }
 
+/**
+ * A doctor approves or rejects a patient's meal or exercise suggestion (DECISIONS.md D67). A reason is required with a
+ * rejection. Done on the server: a rejection gives the patient back the day's use, which only the server may count.
+ */
+export function reviewSuggestion(suggestionId: string, decision: 'approve' | 'reject', note: string) {
+  return call<{ suggestionId: string; decision: 'approve' | 'reject'; note: string }, { status: 'approved' | 'rejected' }>(
+    'reviewSuggestion', { suggestionId, decision, note },
+  );
+}
+
 /** The daily diabetes risk assessment (DECISIONS.md D51). The server decides everything; the app sends nothing. */
 export function requestRiskAssessment() {
   return call<Record<string, never>, RiskResult>('predictRisk', {});

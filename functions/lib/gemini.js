@@ -17,6 +17,9 @@ const ATTEMPT_TIMEOUT_MS = 16000
 const RETRY_DELAY_MS = 2000
 const BUSY_STATUSES = [429, 500, 503, 504]
 
+// How much the model may vary its words (0 = always the most likely). Was 0.4; lowered by D68 against made-up content.
+const TEMPERATURE = 0.2
+
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** One request to one model. Throws an Error with .code = 'unavailable' | 'bad-response', and .busy when retrying may help. */
@@ -34,7 +37,9 @@ async function callOnce({ apiKey, model, system, user, schema, image, baseUrl, f
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: system }] },
         contents: [{ role: 'user', parts }],
-        generationConfig: { responseMimeType: 'application/json', responseSchema: schema, temperature: 0.4 },
+        // D68: a low temperature makes the model pick its most likely words instead of varied ones, which makes it
+        // less likely to make things up (it does not stop it: the server-side checks and the doctor's review do).
+        generationConfig: { responseMimeType: 'application/json', responseSchema: schema, temperature: TEMPERATURE },
       }),
       signal: AbortSignal.timeout(timeoutMs),
     })
@@ -95,4 +100,4 @@ async function callGemini({ model, fallbackModel, timeoutMs = ATTEMPT_TIMEOUT_MS
   }
 }
 
-module.exports = { callGemini, DEFAULT_MODEL, ATTEMPT_TIMEOUT_MS }
+module.exports = { callGemini, DEFAULT_MODEL, ATTEMPT_TIMEOUT_MS, TEMPERATURE }

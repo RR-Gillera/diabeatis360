@@ -10,15 +10,25 @@ const skip = emulator ? false : 'set FIRESTORE_EMULATOR_HOST (run inside firebas
 
 const { initializeApp } = require('firebase-admin/app')
 const { getFirestore, Timestamp } = require('firebase-admin/firestore')
-const { analyzeLabel, generateRecommendations, CRITICAL_MESSAGE } = require('../lib/handlers')
+const handlers = require('../lib/handlers')
+const { analyzeLabel, CRITICAL_MESSAGE } = handlers
 const { FREE_LIMITS, PREMIUM_LIMITS, manilaDayKey } = require('../lib/limits')
 
 let db
+// The food list every test starts with (D68: meals are built only from Food_Database, by id). "Peanut butter" is never
+// offered to a person allergic to peanuts.
+const FOODS = {
+  chicken: { food_name: 'Grilled chicken breast, skinless (100 g)', glycemic_index: 0, category: 'Protein', calories: 165, carbs_g: 0, protein_g: 31, fiber_g: 0, sugar_g: 0, status: 'active' },
+  papaya: { food_name: 'Papaya (1 cup cubes, 145 g)', glycemic_index: 56, category: 'Fruits', calories: 62, carbs_g: 15.7, protein_g: 0.7, fiber_g: 2.5, sugar_g: 11.3, status: 'active' },
+  bangus: { food_name: 'Bangus / milkfish, grilled (100 g)', glycemic_index: 0, category: 'Protein', calories: 190, carbs_g: 0, protein_g: 26.3, fiber_g: 0, sugar_g: 0, status: 'active' },
+  'peanut-butter': { food_name: 'Peanut butter (2 tbsp, 32 g)', glycemic_index: 14, category: 'Protein', calories: 188, carbs_g: 6.9, protein_g: 8, fiber_g: 1.9, sugar_g: 3.4, status: 'active' },
+}
 const mealsAnswer = {
   items: [
-    { name: 'Chicken Tinola', tagline: 'Light soup', calories: 250, protein_g: 28, carbs_g: 12, fiber_g: 3, sugar_g: 4, insight: 'Low sugar', ingredients: ['chicken', 'papaya', 'ginger'] },
-    { name: 'Kare-kare', tagline: 'Peanut stew', calories: 520, protein_g: 30, carbs_g: 30, fiber_g: 4, sugar_g: 5, insight: 'rich', ingredients: ['oxtail', 'peanut sauce'] },
-    { name: 'Grilled Bangus', tagline: 'Fish', calories: 300, protein_g: 32, carbs_g: 8, fiber_g: 1, sugar_g: 1, insight: 'Lean protein', ingredients: ['bangus', 'tomato'] },
+    { name: 'Chicken Tinola', tagline: 'Light soup', insight: 'Low sugar', foods: [{ food_id: 'chicken', servings: 1 }, { food_id: 'papaya', servings: 1 }], seasonings: ['ginger'], photo: 'tinola' },
+    { name: 'Kare-kare', tagline: 'Stew', insight: 'rich', foods: [{ food_id: 'chicken', servings: 1 }], seasonings: ['peanut sauce'], photo: 'rice_plate' },
+    { name: 'Grilled Bangus', tagline: 'Fish', insight: 'Lean protein', foods: [{ food_id: 'bangus', servings: 1 }], seasonings: ['tomato'], photo: 'fish' },
+    { name: 'Peanut toast', tagline: 'Snack', insight: 'x', foods: [{ food_id: 'peanut-butter', servings: 1 }], seasonings: [], photo: 'bread' },
   ],
 }
 const exercisesAnswer = { items: [{ name: 'Brisk walk', description: 'Easy pace', duration_minutes: 20, intensity: 'light', caution: 'Stop if dizzy' }] }
@@ -44,40 +54,73 @@ test.before(() => {
 })
 
 async function reset() {
-  for (const name of ['Users', 'Glucose_Logs', 'Subscriptions', 'AI_Suggestions', 'AI_Suggestions_Foods', 'Nutrition_Scans', 'Food_Database', 'Usage_Counters']) {
+  for (const name of ['Users', 'Glucose_Logs', 'Subscriptions', 'AI_Suggestions', 'AI_Suggestions_Foods', 'AI_Suggestion_Drafts', 'Nutrition_Scans', 'Food_Database',
+    'Usage_Counters', 'Providers', 'Care_Links', 'Notifications']) {
     const snapshot = await db.collection(name).get()
     await Promise.all(snapshot.docs.map((doc) => doc.ref.delete()))
   }
+  await Promise.all(Object.entries(FOODS).map(([id, food]) => db.doc(`Food_Database/${id}`).set(food)))
+  // The doctor every test patient has booked (D67 needs one to review the suggestions).
+  await db.doc('Providers/doc1').set({ full_name: 'Ana Reyes', is_verified: true, is_active: true })
 }
-const addUser = (uid, extra = {}) => db.doc(`Users/${uid}`).set({ full_name: uid, diabetes_type: 'Type 2', allergies: 'peanuts', language_preference: 'English', ...extra })
+// A patient who booked doc1, so doc1 can review their suggestions (Care_Links, D22).
+async function addUser(uid, extra = {}) {
+  await db.doc(`Users/${uid}`).set({ full_name: uid, diabetes_type: 'Type 2', allergies: 'peanuts', language_preference: 'English', ...extra })
+  await db.doc(`Care_Links/doc1_${uid}`).set({ provider_id: 'doc1', patient_id: uid, booking_id: `b-${uid}`, updated_at: Timestamp.now() })
+}
+
+// D67: a suggestion waits for the patient's doctor, and only one of each kind may wait at a time. The tests about the
+// limits make many in a row, so this stands in for the doctor and approves each one as soon as it is saved. The review
+// itself is tested with the real handler in review.test.js.
+async function generateRecommendations(args) {
+  const result = await handlers.generateRecommendations(args)
+  const waiting = await db.collection('AI_Suggestions').where('user_id', '==', args.uid).where('review_status', '==', 'pending').get()
+  await Promise.all(waiting.docs.map((doc) => doc.ref.update({ review_status: 'approved' })))
+  return result
+}
 const addReading = (uid, value, context = 'before_meal') => db.collection('Glucose_Logs').add({ patient_id: uid, reading_mgdl: value, context, logged_at: Timestamp.now() })
 
-test('meal suggestions: allergen removed, saved, foods linked, quota counted', { skip }, async () => {
+test('meal suggestions: built from the food list, allergens removed, kept for the doctor, foods linked, quota counted', { skip }, async () => {
   await reset()
   await addUser('u1')
   await addReading('u1', 110)
-  const food = await db.collection('Food_Database').add({ food_name: 'Bangus', glycemic_index: 40, category: 'Fish', calories: 150, status: 'active' })
-  await db.collection('Food_Database').add({ food_name: 'Hidden', status: 'hidden' })
+  await db.doc('Food_Database/hidden').set({ food_name: 'Hidden food (1 cup)', glycemic_index: 50, category: 'Grains', calories: 100, status: 'hidden' })
   const ai = fakeAi(mealsAnswer)
 
-  const result = await generateRecommendations({ db, uid: 'u1', kind: 'meal', callAi: ai })
+  const result = await handlers.generateRecommendations({ db, uid: 'u1', kind: 'meal', callAi: ai })
   assert.equal(result.blocked, false)
-  assert.deepEqual(result.items.map((meal) => meal.name), ['Chicken Tinola', 'Grilled Bangus'], 'the peanut dish must be removed')
+  assert.equal(result.pending, true)
+  assert.deepEqual(result.items, [], 'D67: nothing reaches the app before a doctor approves it')
   assert.equal(result.remaining, 1)
   assert.equal(ai.calls, 1)
 
   const saved = await db.collection('AI_Suggestions').get()
   assert.equal(saved.size, 1)
-  assert.equal(saved.docs[0].data().user_id, 'u1')
-  assert.equal(saved.docs[0].data().suggestion_type, 'meal')
-  assert.match(saved.docs[0].data().prompt, /Type 2/)
-  assert.match(saved.docs[0].data().prompt, /peanuts/)
-  assert.match(saved.docs[0].data().prompt, /Bangus/)
-  assert.doesNotMatch(saved.docs[0].data().prompt, /Hidden/, 'hidden foods are not offered to the model')
+  const data = saved.docs[0].data()
+  assert.equal(data.user_id, 'u1')
+  assert.equal(data.suggestion_type, 'meal')
+  assert.equal(data.review_status, 'pending')
+  assert.equal(data.usage_day, manilaDayKey())
+  assert.ok(!('response' in data), 'the patient-readable document holds no suggestions yet')
+  assert.match(data.prompt, /Type 2/)
+  assert.match(data.prompt, /peanuts/)
+  assert.match(data.prompt, /- bangus: Bangus/)
+  assert.doesNotMatch(data.prompt, /Hidden/, 'hidden foods are not offered to the model')
+  assert.doesNotMatch(data.prompt, /Peanut butter/, 'D68: a food the person is allergic to is not offered either')
+
+  // The suggestions wait in the draft, with every number added up from the food list (D68).
+  const draft = (await db.doc(`AI_Suggestion_Drafts/${saved.docs[0].id}`).get()).data()
+  assert.equal(draft.user_id, 'u1')
+  const items = JSON.parse(draft.response)
+  assert.deepEqual(items.map((meal) => meal.name), ['Chicken Tinola', 'Grilled Bangus'], 'the peanut dishes must be removed')
+  assert.equal(items[0].calories, 165 + 62)
+  assert.equal(items[0].carbs_g, 15.7)
+  assert.equal(items[1].protein_g, 26.3)
+
+  // D68: the links name exactly the foods the meals use.
   const links = await db.collection('AI_Suggestions_Foods').get()
-  assert.equal(links.size, 1)
-  assert.equal(links.docs[0].data().food_id, food.id)
-  assert.equal(links.docs[0].data().suggestion_id, saved.docs[0].id)
+  assert.deepEqual(links.docs.map((doc) => doc.data().food_id).sort(), ['bangus', 'chicken', 'papaya'])
+  assert.ok(links.docs.every((doc) => doc.data().suggestion_id === saved.docs[0].id))
 })
 
 test('free plan: the third AI generation of the day is refused', { skip }, async () => {
@@ -173,9 +216,30 @@ test('label scan: an unreadable photo is not saved and does not use up the daily
   await addUser('u9')
   const result = await analyzeLabel({ db, uid: 'u9', image: png, callAi: fakeAi({ readable: false }) })
   assert.equal(result.readable, false)
+  assert.equal(result.reason, 'unreadable')
   assert.match(result.message, /better light/)
   assert.equal((await db.collection('Nutrition_Scans').get()).size, 0)
   assert.equal(result.remaining, 3)
+})
+
+test('D69: a reading whose numbers cannot be right is refused like an unreadable photo: not saved, not counted', { skip }, async () => {
+  await reset()
+  await addUser('u9b', { allergies: 'None' })
+  // The Piattos scans (2026-12-07): "0 kcal" although carbohydrate was read, then calories not read at all.
+  const zero = await analyzeLabel({ db, uid: 'u9b', image: png, callAi: fakeAi({ ...labelAnswer, calories: 0 }) })
+  assert.equal(zero.readable, false)
+  assert.equal(zero.reason, 'inconsistent')
+  assert.match(zero.message, /did not add up/)
+  const blank = await analyzeLabel({ db, uid: 'u9b', image: png, callAi: fakeAi({ ...labelAnswer, calories: null }) })
+  assert.equal(blank.reason, 'missing')
+  assert.equal(blank.remaining, 3, 'neither try used up a free scan')
+  assert.equal((await db.collection('Nutrition_Scans').get()).size, 0)
+
+  // The retake reads correctly: shown, saved and counted.
+  const good = await analyzeLabel({ db, uid: 'u9b', image: png, callAi: fakeAi(labelAnswer) })
+  assert.equal(good.readable, true)
+  assert.equal(good.remaining, 2)
+  assert.equal((await db.collection('Nutrition_Scans').get()).size, 1)
 })
 
 test('free plan: the fourth scan of the day is refused; premium is unlimited', { skip }, async () => {
@@ -340,7 +404,7 @@ test('without an allergy answer every AI feature is refused: no Gemini call, not
   // "None" is an answer: the same person may now generate.
   await db.doc('Users/uNoAllergies').update({ allergies: 'None' })
   const result = await generateRecommendations({ db, uid: 'uNoAllergies', kind: 'meal', callAi: ai })
-  assert.ok(result.items.length > 0)
+  assert.equal(result.pending, true)
 })
 
 // ---- AI Diabetes Risk Prediction (DECISIONS.md D51) -------------------------------------------------------------

@@ -4,6 +4,7 @@
 //   generateRecommendations({ kind: 'meal' | 'exercise' })   -> AI meal / exercise suggestions
 //   analyzeLabel({ imageBase64, mimeType })                    -> nutrition label reading
 //   predictRisk({})                                            -> the daily diabetes risk assessment (D51)
+//   reviewSuggestion({ suggestionId, decision, note })        -> a doctor approves or rejects an AI suggestion (D67)
 //   joinCall({ bookingId })                                    -> the LiveKit video room of an accepted call (D39)
 //   settleWallet / topUpWallet / withdrawFromWallet            -> the doctor's wallet (D47, demo money)
 // The Gemini key is the Functions secret GEMINI_API_KEY:   firebase functions:secrets:set GEMINI_API_KEY
@@ -17,6 +18,7 @@ const { defineSecret } = require('firebase-functions/params')
 const { callGemini } = require('./lib/gemini')
 const { analyzeLabel, generateRecommendations, predictRisk } = require('./lib/handlers')
 const { joinCall } = require('./lib/calls')
+const { reviewSuggestion } = require('./lib/review')
 const { requireVerifiedEmail } = require('./lib/verified')
 const { settleBookings, topUpWallet, withdrawFromWallet } = require('./lib/wallet')
 
@@ -66,6 +68,16 @@ exports.joinCall = onCall({ region: options.region, secrets: [livekitSecret], ti
     uid: requireUser(request),
     bookingId: request.data && request.data.bookingId,
     livekit: { url: process.env.LIVEKIT_URL, apiKey: process.env.LIVEKIT_API_KEY, apiSecret: livekitSecret.value() || process.env.LIVEKIT_API_SECRET, pageUrl: process.env.CALL_PAGE_URL },
+  }))
+
+// The doctor's review of a patient's AI suggestion (D67). No secret: it only reads and writes Firestore.
+exports.reviewSuggestion = onCall({ region: options.region, timeoutSeconds: 30, memory: '256MiB', maxInstances: 5 }, (request) =>
+  reviewSuggestion({
+    db: getFirestore(),
+    uid: requireUser(request),
+    suggestionId: request.data && request.data.suggestionId,
+    decision: request.data && request.data.decision,
+    note: request.data && request.data.note,
   }))
 
 // The doctor's wallet (D47). No secret: these only read and write Firestore. All money changes are in lib/wallet.js.

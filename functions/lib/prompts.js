@@ -13,13 +13,20 @@
 const { wordsFor } = require('./food-words')
 const { MEAL_PHOTOS, MEAL_PHOTO_KEYS, describeMealPhotos } = require('./meal-photos')
 
+// DECISIONS.md D68 (against hallucination): the rules below also tell the model to use only the facts it is given and to
+// leave out what it is not sure of. The prompt is not the only guard: meal numbers are calculated from Food_Database on
+// the server (cleanMeals), any text that mentions medicine is removed (MEDICINE_WORDS), the model runs at a low
+// temperature (gemini.js), and a doctor reviews every meal and exercise suggestion before the patient sees it (D67).
 const SYSTEM_RULES = [
   'You are a nutrition and physical-activity assistant inside a diabetes self-management app for Filipino patients.',
   'You give general lifestyle guidance only. You NEVER diagnose, NEVER suggest starting, stopping or changing any medication,',
   'and NEVER give insulin or drug doses. If something sounds urgent, tell the person to contact their doctor.',
+  'Do not mention medicines, insulin, supplements or herbal remedies at all.',
   'You MUST avoid every allergen the user lists, including as an ingredient.',
   'You MUST also leave out every ingredient the user says they do not eat.',
   'Prefer affordable, common Filipino foods and low glycemic index choices. Keep amounts realistic and portions moderate.',
+  'Use only the facts given in this message and well-established, general health advice. Never invent numbers, statistics,',
+  'studies, percentages or health claims. If you are not sure something is true, leave it out.',
   'Answer only with JSON that matches the requested schema. All numbers are plain numbers (no units).',
 ].join(' ')
 
@@ -107,18 +114,39 @@ function describeReading(reading) {
   return `Latest blood sugar reading: ${reading.reading_mgdl} mg/dL ${when} (classified ${reading.interpretation}).`
 }
 
+// The foods a meal may be built from (D68), each with its id. The handler has already removed the foods the person must
+// avoid, so the model never sees them. The nutrients are shown so the model can balance the meal; it never writes them.
 function describeFoods(foods) {
-  if (!foods.length) return 'No food database is available; choose common Filipino foods you know the approximate nutrition of.'
-  const lines = foods.map((food) => `- ${food.food_name} (GI ${food.glycemic_index ?? '?'}, ${food.category ?? 'food'}, ${food.calories ?? '?'} kcal)`)
-  return `Prefer foods from this Filipino food list when suitable:\n${lines.join('\n')}`
+  const amount = (value, unit) => (value === null || value === undefined ? '?' : `${value} ${unit}`)
+  const lines = foods.map((food) => `- ${food.id}: ${food.food_name}; GI ${food.glycemic_index ?? '?'}; ${amount(food.calories, 'kcal')}; carbs ${amount(food.carbs_g, 'g')}; fiber ${amount(food.fiber_g, 'g')}`)
+  return `The Filipino food list (id: food and serving; GI; nutrition per serving):\n${lines.join('\n')}`
 }
+
+// D68: a meal is built ONLY from the food list, by id, and the server adds up the nutrition. Seasonings have too few
+// calories to count and are listed by name.
+const MEAL_TASK = [
+  'Suggest exactly 3 different meal options for the person\'s NEXT meal.',
+  'Build every meal ONLY from foods in the list above: put each one in "foods" with its exact id and the number of servings (0.5, 1, 1.5 or 2).',
+  'Never use a food that is not in the list. Do not write any calories or nutrients: the app calculates them from the list.',
+  'In "seasonings" you may add up to 4 seasonings only (for example garlic, onion, ginger, tomato, calamansi, vinegar, salt, pepper or water). Nothing else.',
+  'Give each meal a short Filipino-style name that matches its foods, a short tagline, and a one-sentence insight on why it suits this person, based only on the GI and nutrition shown.',
+].join(' ')
+
+// D68: exercises stay free-form (the team's choice), with stricter rules than before. The server also drops any
+// exercise that mentions medicine, any benefit with a made-up figure, and anything above light intensity after a low reading.
+const EXERCISE_TASK = [
+  'Suggest exactly 3 gentle physical activities suitable right now.',
+  'Only common, low-risk activities a person can do at home or nearby with no equipment, or only a chair, a wall or a resistance band (for example walking, marching in place, chair exercises, stretching, light dancing).',
+  'For each give a short tagline, a one-sentence description, a realistic duration in minutes, exactly 3 short benefits, and a short caution.',
+  'Benefits must be general, well-known effects of activity, with no numbers or percentages. Do not give heart rates or calories burned.',
+  'Never suggest strenuous exercise. If the latest reading is low, suggest only light activities and say in the caution to treat the low reading first.',
+].join(' ')
 
 function buildRecommendationPrompt({ kind, profile, reading, foods }) {
   const language = LANGUAGE_NAMES[profile.language_preference] ?? 'English'
   const task = kind === 'meal'
-    ? 'Suggest exactly 3 different meal options for the person\'s NEXT meal. For each give the nutrition per serving and 4 to 7 simple ingredients.\n'
-      + `For each also set "photo" to the key of the sample photo closest to the meal (use rice_plate when none is close):\n${describeMealPhotos()}`
-    : 'Suggest exactly 3 gentle physical activities suitable right now. For each give a short tagline, a one-sentence description, a realistic duration in minutes, exactly 3 short benefits, and a short caution. Never suggest strenuous exercise if the latest reading is low.'
+    ? `${MEAL_TASK}\nFor each also set "photo" to the key of the sample photo closest to the meal (use rice_plate when none is close):\n${describeMealPhotos()}`
+    : EXERCISE_TASK
   return {
     system: SYSTEM_RULES,
     user: [
@@ -150,6 +178,8 @@ function buildLabelPrompt({ profile }) {
       describeProfile(profile, 'label'),
       'The attached photo should show a food product\'s nutrition facts label. Read it carefully.',
       'If the label is not readable or is not a nutrition label, set "readable" to false and leave the other fields empty.',
+      // D69: better a retake than a wrong number.
+      'Also set "readable" to false if you cannot clearly read both the Calories and the Total Carbohydrate amounts (for example because of glare on a shiny package, blur, or an edge cut off).',
       'Otherwise fill in the product name, brand and serving size, the nutrients PER SERVING, the ingredients text if visible,',
       'and judge how suitable the product is for THIS person (suitable, caution or unsuitable) with a short personalised insight.',
       ...LABEL_READING_RULES,
@@ -197,23 +227,38 @@ function buildRiskPrompt({ profile, assessment }) {
 const NUMBER = { type: 'NUMBER' }
 const STRING = { type: 'STRING' }
 
-const mealSchema = {
-  type: 'OBJECT',
-  properties: {
-    items: {
-      type: 'ARRAY',
+/**
+ * The meal answer (D68). `foodIds` are the ids of the foods in the prompt: Gemini's "enum" makes it pick one of them,
+ * and cleanMeals checks again, because the schema is a request, not a guarantee. There are no nutrient fields at all:
+ * the server adds them up from Food_Database.
+ */
+function mealSchemaFor(foodIds) {
+  return {
+    type: 'OBJECT',
+    properties: {
       items: {
-        type: 'OBJECT',
-        properties: {
-          name: STRING, tagline: STRING, calories: NUMBER, protein_g: NUMBER, carbs_g: NUMBER, fiber_g: NUMBER, sugar_g: NUMBER,
-          insight: STRING, ingredients: { type: 'ARRAY', items: STRING },
-          photo: { type: 'STRING', enum: MEAL_PHOTO_KEYS },
+        type: 'ARRAY',
+        items: {
+          type: 'OBJECT',
+          properties: {
+            name: STRING, tagline: STRING, insight: STRING,
+            foods: {
+              type: 'ARRAY',
+              items: {
+                type: 'OBJECT',
+                properties: { food_id: { type: 'STRING', enum: foodIds }, servings: NUMBER },
+                required: ['food_id', 'servings'],
+              },
+            },
+            seasonings: { type: 'ARRAY', items: STRING },
+            photo: { type: 'STRING', enum: MEAL_PHOTO_KEYS },
+          },
+          required: ['name', 'tagline', 'insight', 'foods', 'seasonings', 'photo'],
         },
-        required: ['name', 'tagline', 'calories', 'protein_g', 'carbs_g', 'fiber_g', 'sugar_g', 'insight', 'ingredients', 'photo'],
       },
     },
-  },
-  required: ['items'],
+    required: ['items'],
+  }
 }
 
 const exerciseSchema = {
@@ -290,37 +335,101 @@ function mealPhotoFor(key, avoid) {
   return containsAllergen(MEAL_PHOTOS[key].shows.join(' '), avoid).length ? null : key
 }
 
-/** Meals: keep well-formed ones and drop any that mention something to avoid (an allergen or an ingredient not eaten). */
-function cleanMeals(items, avoid) {
+// Words that mean the model strayed into medicine. Text that has one is dropped, whatever the model was told (root
+// CLAUDE.md: the AI never changes medication or gives insulin doses). English and Filipino. Used for the risk advice
+// (D51) and, since D68, for the meal and exercise suggestions too.
+const MEDICINE_WORDS = /\b(insulin|metformin|medication|medications|medicine|medicines|dose|doses|dosage|tablet|tablets|pill|pills|supplement|supplements|gamot|tableta)\b/i
+const mentionsMedicine = (value) => MEDICINE_WORDS.test(String(value ?? ''))
+/** The text, or '' when it mentions medicine. */
+const noMedicine = (value) => (mentionsMedicine(value) ? '' : value)
+
+// The servings a meal may use (D68). Anything else is moved to the nearest one, so 7 cups of rice cannot happen.
+const SERVINGS = [0.5, 1, 1.5, 2]
+const nearestServing = (value) => {
+  const n = Number(value)
+  if (!Number.isFinite(n) || n <= 0) return 1
+  return SERVINGS.reduce((best, step) => (Math.abs(step - n) < Math.abs(best - n) ? step : best), 1)
+}
+
+// "Steamed white rice (1 cup, 158 g)" -> "Steamed white rice". The serving is shown separately.
+const shortFoodName = (name) => String(name ?? '').replace(/\s*\([^)]*\)\s*$/, '').trim()
+
+const MEAL_NUTRIENTS = ['calories', 'carbs_g', 'protein_g', 'fiber_g', 'sugar_g']
+
+/**
+ * A meal's nutrition, added up from the database rows (D68): each food's value per serving times its servings.
+ * A nutrient is null ("—" in the app, like D65) when any food in the meal has no value for it, so a total is never
+ * quietly too low. Rounded to whole kcal and 0.1 g.
+ */
+function mealNutrition(parts) {
+  return Object.fromEntries(MEAL_NUTRIENTS.map((key) => {
+    const values = parts.map(({ food, servings }) => (typeof food[key] === 'number' && Number.isFinite(food[key]) ? food[key] * servings : null))
+    if (!values.length || values.some((value) => value === null)) return [key, null]
+    const total = values.reduce((sum, value) => sum + value, 0)
+    return [key, key === 'calories' ? Math.round(total) : Math.round(total * 10) / 10]
+  }))
+}
+
+/**
+ * Meals (D68). Each meal must be built from `foods` (the Food_Database rows given in the prompt, with their ids): an
+ * unknown id is dropped, servings are moved to 0.5, 1, 1.5 or 2, and the same food twice is merged. A meal with no
+ * known food left is dropped. Every number comes from the rows, never from the model. A meal is also dropped when its
+ * name, foods or seasonings mention something to avoid (an allergen or an ingredient not eaten) or its name mentions
+ * medicine; a tagline or insight that mentions medicine is blanked.
+ */
+function cleanMeals(items, avoid, foods = []) {
+  const byId = new Map(foods.map((food) => [food.id, food]))
   return (Array.isArray(items) ? items : [])
-    .map((item) => ({
-      name: text(item?.name, 80),
-      tagline: text(item?.tagline, 120),
-      calories: number(item?.calories, 3000),
-      protein_g: number(item?.protein_g, 300),
-      carbs_g: number(item?.carbs_g, 500),
-      fiber_g: number(item?.fiber_g, 100),
-      sugar_g: number(item?.sugar_g, 300),
-      insight: text(item?.insight, 300),
-      ingredients: (Array.isArray(item?.ingredients) ? item.ingredients : []).map((entry) => text(entry, 60)).filter(Boolean).slice(0, 10),
-      photo: mealPhotoFor(item?.photo, avoid),
-    }))
-    .filter((meal) => meal.name && !containsAllergen(`${meal.name} ${meal.ingredients.join(' ')}`, avoid).length)
+    .map((item) => {
+      const servingsById = new Map()
+      for (const entry of Array.isArray(item?.foods) ? item.foods : []) {
+        const id = String(entry?.food_id ?? '')
+        if (!byId.has(id)) continue
+        servingsById.set(id, Math.min(2, (servingsById.get(id) ?? 0) + nearestServing(entry?.servings)))
+      }
+      const parts = [...servingsById].map(([id, servings]) => ({ food: byId.get(id), servings })).slice(0, 6)
+      const seasonings = (Array.isArray(item?.seasonings) ? item.seasonings : []).map((entry) => text(entry, 30)).filter(Boolean).slice(0, 4)
+      return {
+        name: text(item?.name, 80),
+        tagline: noMedicine(text(item?.tagline, 120)),
+        insight: noMedicine(text(item?.insight, 300)),
+        ...mealNutrition(parts),
+        // What the meal is made of, for the app and the doctor (D67): the database food, its serving and how many.
+        foods: parts.map(({ food, servings }) => ({ food_id: food.id, name: shortFoodName(food.food_name), serving: text(food.food_name, 120), servings })),
+        // The list the Meal Details screen has always shown: the foods with their servings, then the seasonings.
+        ingredients: [...parts.map(({ food, servings }) => `${servings} x ${text(food.food_name, 80)}`), ...seasonings],
+        seasonings,
+        photo: mealPhotoFor(item?.photo, avoid),
+      }
+    })
+    .filter((meal) => meal.name && meal.foods.length && !mentionsMedicine(meal.name)
+      && !containsAllergen(`${meal.name} ${meal.foods.map((food) => food.serving).join(' ')} ${meal.seasonings.join(' ')}`, avoid).length)
     .slice(0, 3)
 }
 
-function cleanExercises(items) {
+// A benefit with a figure in it ("lowers blood sugar by 20%") is the kind of claim a model makes up (D68).
+const HAS_FIGURE = /\d/
+
+/**
+ * Exercises: free-form (the team's choice in D68), but cleaned. An exercise is dropped when its name, description or
+ * caution mentions medicine, or when it is above light intensity after a low reading (`lowReading`). A benefit that
+ * mentions medicine or has a figure in it is dropped; at most 3 are kept.
+ */
+function cleanExercises(items, { lowReading = false } = {}) {
   return (Array.isArray(items) ? items : [])
     .map((item) => ({
       name: text(item?.name, 80),
-      tagline: text(item?.tagline, 80),
+      tagline: noMedicine(text(item?.tagline, 80)),
       description: text(item?.description, 240),
-      benefits: (Array.isArray(item?.benefits) ? item.benefits : []).map((entry) => text(entry, 100)).filter(Boolean).slice(0, 3),
+      benefits: (Array.isArray(item?.benefits) ? item.benefits : [])
+        .map((entry) => text(entry, 100)).filter((entry) => entry && !mentionsMedicine(entry) && !HAS_FIGURE.test(entry)).slice(0, 3),
       duration_minutes: Math.max(5, Math.min(120, Math.round(number(item?.duration_minutes, 120)))),
       intensity: ['light', 'moderate'].includes(String(item?.intensity).toLowerCase()) ? String(item.intensity).toLowerCase() : 'light',
       caution: text(item?.caution, 200),
     }))
-    .filter((exercise) => exercise.name)
+    .filter((exercise) => exercise.name
+      && !mentionsMedicine(`${exercise.name} ${exercise.description} ${exercise.caution}`)
+      && !(lowReading && exercise.intensity !== 'light'))
     .slice(0, 3)
 }
 
@@ -356,13 +465,39 @@ function cleanLabel(raw, allergens, disliked = []) {
   }
 }
 
-// Words that mean the model strayed into medicine. A tip that has one is dropped, whatever the model was told (root
-// CLAUDE.md: the AI never changes medication or gives insulin doses). English and Filipino.
-const MEDICINE_WORDS = /\b(insulin|metformin|medication|medicine|medicines|dose|doses|dosage|tablet|tablets|pill|pills|gamot|tableta)\b/i
+// ---- Can these label numbers be right? (DECISIONS.md D69) ---------------------------------------------------
+// Gemini sometimes misreads a label it can only partly see: glare on a foil bag, blur, an edge cut off. In team testing
+// on 2026-12-07 a Piattos label came back as 0 kcal several times before a later try read it. A reading that fails one
+// of these checks is handled like a blurry photo: not shown, not saved, not counted, and the person is asked to retake
+// it. The checks catch numbers that CANNOT be right; they never prove that a number is right.
+const ROUNDING_G = 1 // labels round grams to the nearest gram ("less than 1 g")
+const ROUNDING_KCAL = 10 // and calories to the nearest 5 or 10 kcal
+// Carbohydrate and protein give about 4 kcal per gram. The check asks for only half of that, so a sugar-free product
+// whose carbohydrate is mostly sugar alcohol (about 2 kcal per gram) is not refused by mistake.
+const MIN_KCAL_PER_GRAM = 2
+
+/**
+ * Checks a cleaned, readable scan (cleanLabel). Returns null when the numbers can be right, otherwise why not:
+ *   'missing'      the calories or the total carbohydrate were not read: the two numbers a person with diabetes needs;
+ *   'inconsistent' the numbers contradict each other, so part of the label was misread.
+ */
+function checkLabelReading(result) {
+  const { calories, carbs_g: carbs, sugar_g: sugar, fiber_g: fiber, protein_g: protein } = result
+  if (calories === null || carbs === null) return 'missing'
+  // Every nutrient 0 is how an unread label looks (and only plain water really says it).
+  if (LABEL_NUTRIENTS.every((key) => result[key] === 0)) return 'inconsistent'
+  // Sugar and fiber are part of the total carbohydrate, so neither can be more than it.
+  if ((sugar ?? 0) > carbs + ROUNDING_G || (fiber ?? 0) > carbs + ROUNDING_G) return 'inconsistent'
+  // The carbohydrate (without fiber) and protein alone give at least this many calories: "0 kcal with 23 g of
+  // carbohydrate" cannot be right.
+  const minimumCalories = MIN_KCAL_PER_GRAM * (Math.max(0, carbs - (fiber ?? 0)) + (protein ?? 0))
+  if (calories + ROUNDING_KCAL < minimumCalories) return 'inconsistent'
+  return null
+}
 
 /** Risk advice: lengths capped, and a tip dropped if it names an allergen, an ingredient not eaten, or medicine. */
 function cleanRiskAdvice(raw, avoid) {
-  const safe = (value) => Boolean(value) && !MEDICINE_WORDS.test(value) && !containsAllergen(value, avoid).length
+  const safe = (value) => Boolean(value) && !mentionsMedicine(value) && !containsAllergen(value, avoid).length
   const list = (value) => (Array.isArray(value) ? value : []).map((entry) => text(entry, 200)).filter(safe).slice(0, 3)
   const summary = text(raw?.summary, 600)
   return {
@@ -376,5 +511,6 @@ function cleanRiskAdvice(raw, avoid) {
 module.exports = {
   buildRiskPrompt, riskSchema, cleanRiskAdvice,
   parseAllergens, dislikedIngredients, diabetesTypeOf, containsAllergen, buildRecommendationPrompt, buildLabelPrompt, TYPE_GUIDANCE,
-  mealSchema, exerciseSchema, labelSchema, LABEL_NUTRIENTS, cleanMeals, mealPhotoFor, cleanExercises, cleanLabel, SYSTEM_RULES,
+  mealSchemaFor, exerciseSchema, labelSchema, LABEL_NUTRIENTS, cleanMeals, mealPhotoFor, cleanExercises, cleanLabel, SYSTEM_RULES,
+  mealNutrition, mentionsMedicine, nearestServing, checkLabelReading,
 }

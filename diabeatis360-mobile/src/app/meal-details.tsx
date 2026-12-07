@@ -14,11 +14,12 @@ import type { MealSuggestion, SavedSuggestion } from '@/features/ai/types';
 import { useSafeBack } from '@/hooks/use-safe-back';
 import { useT } from '@/i18n/language-context';
 
-function Tile({ label, value, unit, accent, wide }: { label: string; value: number; unit: string; accent?: boolean; wide?: boolean }) {
+// null = a food in the meal has no value for this nutrient (D68): "—", never a guessed or quietly low number (as D65).
+function Tile({ label, value, unit, accent, wide }: { label: string; value: number | null; unit: string; accent?: boolean; wide?: boolean }) {
   return (
     <Card style={[styles.tile, wide && styles.tileWide]}>
       <AppText weight="bold" style={styles.tileLabel}>{label.toUpperCase()}</AppText>
-      <AppText weight="extraBold" style={[styles.tileValue, accent && { color: Brand.colors.primary }]}>{`${value} ${unit}`}</AppText>
+      <AppText weight="extraBold" style={[styles.tileValue, accent && { color: Brand.colors.primary }]}>{value === null || value === undefined ? '—' : `${value} ${unit}`}</AppText>
     </Card>
   );
 }
@@ -78,6 +79,8 @@ export default function MealDetailsScreen() {
                 <Tile label={t('meal.fiber')} value={meal.fiber_g} unit="g" />
                 <Tile label={t('meal.sugar')} value={meal.sugar_g} unit="g" wide />
               </View>
+              {/* D68: say where the numbers come from (suggestions made before D68 have no food list and no note). */}
+              {meal.foods?.length ? <AppText style={styles.source}>{t('meal.nutritionSource')}</AppText> : null}
 
               {meal.insight ? (
                 <View style={styles.insight}>
@@ -134,6 +137,7 @@ const styles = StyleSheet.create({
   tileWide: { flexBasis: '100%' },
   tileLabel: { color: Brand.colors.textMuted, fontSize: 11, letterSpacing: 0.6 },
   tileValue: { fontSize: 20 },
+  source: { color: Brand.colors.textFaint, fontSize: 12, lineHeight: 17, marginTop: 10 },
   insight: { backgroundColor: Brand.colors.primaryTint, borderRadius: 24, flexDirection: 'row', gap: 12, marginTop: 24, padding: 16 },
   insightIcon: { alignItems: 'center', backgroundColor: Brand.colors.card, borderRadius: 12, height: 40, justifyContent: 'center', width: 40 },
   insightCopy: { flex: 1, gap: 2 },

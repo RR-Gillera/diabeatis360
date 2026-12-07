@@ -1,6 +1,8 @@
 'use strict'
 // Adds the popular Philippine foods in data/ph-foods.js to Food_Database (DECISIONS.md D32). It never deletes or
-// overwrites anything: a food whose id is already there is left exactly as an admin last saved it.
+// overwrites anything: a food whose id is already there is left exactly as an admin last saved it, except that the
+// four nutrients added by D68 (carbs_g, protein_g, fiber_g, sugar_g, and the USDA fdc_id they come from) are filled in
+// on an existing food that does not have them yet. A field already there is never changed.
 //
 //   Emulator:  FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 node functions/scripts/seed-ph-foods.js [--apply]
 //   Live:      GOOGLE_APPLICATION_CREDENTIALS=<key file> node functions/scripts/seed-ph-foods.js --live [--apply]
@@ -8,14 +10,24 @@
 
 const { foods } = require('./data/ph-foods')
 
-/** Adds the foods that are missing. Returns { added, kept } lists of ids. */
+const NUTRIENT_FIELDS = ['carbs_g', 'protein_g', 'fiber_g', 'sugar_g', 'fdc_id']
+
+/** Adds the foods that are missing and fills in missing nutrients. Returns { added, filled, kept } lists of ids. */
 async function seedFoods(db, { apply, now }) {
   const admins = await db.collection('Admins').limit(1).get()
   const addedBy = admins.empty ? 'seed-script' : admins.docs[0].id
-  const result = { added: [], kept: [] }
+  const result = { added: [], filled: [], kept: [] }
   for (const { id, ...fields } of foods) {
     const reference = db.collection('Food_Database').doc(id)
-    if ((await reference.get()).exists) { result.kept.push(id); continue }
+    const snapshot = await reference.get()
+    if (snapshot.exists) {
+      const current = snapshot.data()
+      const missing = Object.fromEntries(NUTRIENT_FIELDS.filter((key) => !(key in current)).map((key) => [key, fields[key]]))
+      if (!Object.keys(missing).length) { result.kept.push(id); continue }
+      result.filled.push(id)
+      if (apply) await reference.update(missing)
+      continue
+    }
     result.added.push(id)
     if (apply) await reference.set({ ...fields, status: 'active', added_by_admin_id: addedBy, created_at: now })
   }
@@ -33,8 +45,9 @@ async function main() {
   const { getFirestore, Timestamp } = require('firebase-admin/firestore')
   initializeApp(live ? { credential: applicationDefault() } : { projectId: process.env.GCLOUD_PROJECT || 'demo-diabeatis360' })
   const result = await seedFoods(getFirestore(), { apply, now: Timestamp.now() })
-  console.log(`${live ? 'LIVE PROJECT' : `emulator ${emulator}`}: ${result.added.length} to add, ${result.kept.length} already there (left unchanged).`)
+  console.log(`${live ? 'LIVE PROJECT' : `emulator ${emulator}`}: ${result.added.length} to add, ${result.filled.length} to get their nutrients (D68), ${result.kept.length} already complete (left unchanged).`)
   for (const id of result.added) console.log(`  + ${foods.find((food) => food.id === id).food_name}`)
+  for (const id of result.filled) console.log(`  ~ ${foods.find((food) => food.id === id).food_name}: nutrients filled in`)
   console.log(apply ? 'Added.' : 'Dry run: nothing changed. Add --apply to write.')
 }
 

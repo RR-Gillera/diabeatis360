@@ -17,7 +17,8 @@ import type { LabelAnalysis } from '@/features/ai/types';
 
 type Readable = Extract<LabelAnalysis, { readable: true }>;
 
-const tones = { suitable: 'success', caution: 'warning', unsuitable: 'danger' } as const;
+/** The colour of each rating pill; also used on My Scanned Products (app/scan-history.tsx). */
+export const RATING_TONES = { suitable: 'success', caution: 'warning', unsuitable: 'danger' } as const;
 
 // A nutrient the label does not show, or the scanner could not read, is null (D65). It shows as a dash, never as 0:
 // "0 g carbohydrate" would be a wrong answer a person with diabetes might act on.
@@ -84,7 +85,7 @@ export function ScanResult({ analysis, onAlternatives, onScanAgain }: {
       <Card style={styles.product}>
         <View style={styles.productTop}>
           <AppText weight="bold" style={styles.small}>{t('scan.product')}</AppText>
-          <StatusPill label={label('healthRating', analysis.health_rating).toUpperCase()} tone={tones[analysis.health_rating]} />
+          <StatusPill label={label('healthRating', analysis.health_rating).toUpperCase()} tone={RATING_TONES[analysis.health_rating]} />
         </View>
         <AppText weight="extraBold" style={styles.name}>{analysis.product_name}</AppText>
         {analysis.brand ? <AppText style={styles.brand}>{analysis.brand}</AppText> : null}

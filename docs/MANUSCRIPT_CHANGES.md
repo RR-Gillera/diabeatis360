@@ -248,6 +248,19 @@ Unchanged in Capstone 2, so everything below is still open. Say once, above Tabl
   - doctor wallet
   - Report a problem
   - risk prediction, milestones and challenges
+  - the doctor's check of AI meal and exercise suggestions (D67): describe it under module 4 and ask the adviser (H)
+
+- [ ] **E9. AI suggestions are checked by a doctor and grounded on the food list (D67, D68, 2026-12-07):**
+  - Use case and sequence diagram for module 4: patient asks → server calls Gemini → doctor approves (patient sees it) or rejects with a reason (patient sees the reason; the daily use is given back). A patient with no booked doctor is asked to book one first.
+  - Data dictionary: new `AI_Suggestions` fields (`review_status`, `usage_day`, `reviewed_by`, `reviewer_name`, `reviewed_at`, `doctor_note`), new collection `AI_Suggestion_Drafts`, and `Food_Database` fields `carbs_g`, `protein_g`, `fiber_g`, `sugar_g`, `fdc_id` (ERD too).
+  - Data source: meal nutrition comes from USDA FoodData Central (SR Legacy, April 2018), added up by the server; the AI writes no nutrient numbers. GI stays as in D32.
+  - Safety design (E6): temperature 0.2, "use only the facts given", medicine words filtered out, only light exercise after a low reading, and a doctor's check.
+  - Test cases to add: patient waits for the doctor; doctor approves; doctor rejects and the use is given back; no booked doctor.
+
+- [ ] **E10. The scanner checks each reading, and saved scans have their own page (D69, 2026-12-07):**
+  - Module 5 description: before a scan is shown, the server checks that its numbers can be right (calories and total carbohydrate were read; not every value 0; sugar and fiber not more than the carbohydrate; calories at least 2 kcal per gram of carbohydrate and protein). A reading that fails is not shown, saved or counted, and the person is asked to retake the photo with a tip.
+  - New screen for the module 5 screen list: **My Scanned Products** (every saved scan, newest first) and the page for one saved scan (the scan result plus its date). No data dictionary change: it reads the existing `Nutrition_Scans`.
+  - Test cases to add: a label read as "0 kcal" with carbohydrate is refused and the daily scan count does not change; calories not read is refused with the "move closer / avoid glare" tip; a saved scan opens again from My Scanned Products with the same numbers; another patient cannot see it.
 
 ---
 
@@ -278,3 +291,4 @@ Unchanged in Capstone 2, so everything below is still open. Say once, above Tabl
 1. Where do the system evaluation results go (Chapter IV or a new Chapter V), and in what format (D)?
 2. Is the Capstone 2 cover still "A Proposal", and which month goes on it (F2)?
 3. The added features beyond Table 24 (E8) are described as additional features, not new graded modules. Is that acceptable?
+4. The doctor's check of AI meal and exercise suggestions (D67) adds a doctor step to module 4 without changing Table 24. Is that acceptable, and should it be tested as part of module 4 (E9)?

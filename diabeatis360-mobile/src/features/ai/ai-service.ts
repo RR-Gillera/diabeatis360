@@ -1,44 +1,30 @@
-import { collection, doc, onSnapshot, query, Timestamp, where } from 'firebase/firestore';
+import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
 
 import { db } from '@/firebase';
 
+import { parseSuggestion, suggestionState, type SuggestionState } from './review-state';
 import type { SavedSuggestion, SuggestionKind } from './types';
 
-// Reads back what the Cloud Function saved in AI_Suggestions (the rules let a user read only their own). The screens
-// show the newest saved suggestion and only call the AI again when the person asks for new ones, so opening a screen
-// never uses up one of the Free plan's daily generations.
+// Reads back what the server saved in AI_Suggestions (the rules let a user read only their own; their doctors too, D67).
+// The screens show the newest APPROVED suggestion and only call the AI again when the person asks for new ones, so opening
+// a screen never uses up one of the Free plan's daily generations. Since D67 a new request waits for the patient's doctor
+// before its suggestions can be read (review-state.ts works out what to show).
 
-function parse<T>(id: string, data: Record<string, unknown>): SavedSuggestion<T> | null {
-  try {
-    const items = JSON.parse(String(data.response ?? '[]')) as T[];
-    if (!Array.isArray(items)) return null;
-    return {
-      id,
-      kind: data.suggestion_type === 'exercise' ? 'exercise' : 'meal',
-      items,
-      generatedAt: (data.generated_at as Timestamp | undefined)?.toDate?.() ?? null,
-    };
-  } catch {
-    return null;
-  }
-}
-
-/** The newest saved suggestion of one kind, or null. One equality filter and a client-side sort: no composite index. */
-export function subscribeToLatestSuggestion<T>(
+/** The newest approved suggestion of one kind, and the newest request of that kind. One equality filter: no composite index. */
+export function subscribeToSuggestionState<T>(
   userId: string,
   kind: SuggestionKind,
-  onChange: (suggestion: SavedSuggestion<T> | null) => void,
+  onChange: (state: SuggestionState<T>) => void,
   onError: (error: Error) => void,
 ) {
   return onSnapshot(
     query(collection(db, 'AI_Suggestions'), where('user_id', '==', userId)),
     (snapshot) => {
       const all = snapshot.docs
-        .filter((document) => document.data().suggestion_type === kind)
-        .map((document) => parse<T>(document.id, document.data()))
-        .filter((value): value is SavedSuggestion<T> => value !== null)
-        .sort((a, b) => (b.generatedAt?.getTime() ?? 0) - (a.generatedAt?.getTime() ?? 0));
-      onChange(all[0] ?? null);
+        // 'estimate': a request just saved shows its time at once instead of waiting for the server's clock.
+        .map((document) => parseSuggestion<T>(document.id, document.data({ serverTimestamps: 'estimate' })))
+        .filter((value): value is SavedSuggestion<T> => value !== null);
+      onChange(suggestionState(all, kind));
     },
     (error) => onError(error),
   );
@@ -52,7 +38,7 @@ export function subscribeToSuggestion<T>(
 ) {
   return onSnapshot(
     doc(db, 'AI_Suggestions', suggestionId),
-    (snapshot) => onChange(snapshot.exists() ? parse<T>(snapshot.id, snapshot.data()) : null),
+    (snapshot) => onChange(snapshot.exists() ? parseSuggestion<T>(snapshot.id, snapshot.data()) : null),
     (error) => onError(error),
   );
 }

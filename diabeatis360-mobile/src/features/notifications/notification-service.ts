@@ -9,7 +9,10 @@ export type NotificationType =
   | 'glucose_alert' | 'booking_update' | 'message' | 'reminder' | 'announcement' | 'guardian_verification' | 'doctor_verification'
   | 'report_update'
   // The doctor's wallet went below ₱0 (hidden from Find a Doctor) or back to ₱0 or more (D47, D62). Written by the server.
-  | 'wallet_update';
+  | 'wallet_update'
+  // A doctor approved or did not approve the patient's AI meal or exercise suggestions (D67). Written by the server, in
+  // the patient's language; related_id is 'meal' or 'exercise' (which screen it opens).
+  | 'ai_review';
 
 export type NotificationEntry = {
   id: string;

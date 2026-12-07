@@ -21,7 +21,8 @@ import { aiErrorText } from '@/lib/ai-error-text';
 import { useT } from '@/i18n/language-context';
 import { clockTime, shortDay } from '@/i18n/translate';
 
-import { subscribeToLatestSuggestion } from './ai-service';
+import { subscribeToSuggestionState } from './ai-service';
+import { isWaiting } from './review-state';
 import type { RecommendationResult, SavedSuggestion, SuggestionKind } from './types';
 
 type Props<T> = {
@@ -41,6 +42,10 @@ type Props<T> = {
  * Shared screen for AI meal and exercise suggestions (Figma 195:923 and 195:1390). It shows the newest saved
  * suggestion, so opening the screen costs nothing; the Free plan's 2 daily generations are only used when the
  * person asks for new ones. The server, not this screen, enforces the limit and the critical-reading block.
+ *
+ * D67: new suggestions go to the patient's doctor first. While one waits, the screen says so (and the button is hidden:
+ * the server refuses a second request of the same kind for a day). A rejected request shows the doctor's reason. The
+ * cards are always the newest set a doctor approved, with the doctor's name and note. No Figma frame has these notes.
  */
 export function SuggestionScreen<T>({ kind, title, subtitle, request, card, buttonLabel, detailsPath, icon }: Props<T>) {
   const router = useRouter();
@@ -48,8 +53,12 @@ export function SuggestionScreen<T>({ kind, title, subtitle, request, card, butt
   const { uid } = useAuth();
   const { t, language } = useT();
   const [saved, setSaved] = useState<SavedSuggestion<T> | null>(null);
+  // The newest request of this kind (D67): waiting for the doctor, rejected, or the approved one that is shown.
+  const [latest, setLatest] = useState<SavedSuggestion<T> | null>(null);
+  // D67: the newest request still waiting for the doctor (worked out when the data arrives, not during render).
+  const [waiting, setWaiting] = useState(false);
   const [loaded, setLoaded] = useState(false);
-  const [latest, setLatest] = useState<GlucoseLogEntry | null>(null);
+  const [reading, setReading] = useState<GlucoseLogEntry | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<AiError | null>(null);
   const [notice, setNotice] = useState('');
@@ -60,12 +69,12 @@ export function SuggestionScreen<T>({ kind, title, subtitle, request, card, butt
 
   useEffect(() => {
     if (!uid) return;
-    return subscribeToLatestSuggestion<T>(uid, kind, (value) => { setSaved(value); setLoaded(true); }, () => setLoaded(true));
+    return subscribeToSuggestionState<T>(uid, kind, (state) => { setSaved(state.shown); setLatest(state.latest); setWaiting(isWaiting(state.latest, Date.now())); setLoaded(true); }, () => setLoaded(true));
   }, [uid, kind]);
 
   useEffect(() => {
     if (!uid) return;
-    return subscribeToGlucoseHistory(uid, (entries) => setLatest(entries[0] ?? null), () => {});
+    return subscribeToGlucoseHistory(uid, (entries) => setReading(entries[0] ?? null), () => {});
   }, [uid]);
 
   // Free-plan usage line. Re-read whenever `usageTick` changes (after a generation), never synchronously in the effect.
@@ -101,7 +110,8 @@ export function SuggestionScreen<T>({ kind, title, subtitle, request, card, butt
     }
   };
 
-  const critical = latest?.interpretation === 'critical';
+  const critical = reading?.interpretation === 'critical';
+  const rejected = latest?.status === 'rejected' ? latest : null;
   // Only the Free plan's limit offers Premium; Premium's fair-use ceiling and the system-wide cap do not (D20).
   const limitReached = freeLimit !== null || (error?.code === 'limit');
   const limitCount = freeLimit ?? FREE_LIMITS.ai;
@@ -117,7 +127,7 @@ export function SuggestionScreen<T>({ kind, title, subtitle, request, card, butt
         </View>
         <AppText style={styles.subtitle}>{subtitle}</AppText>
 
-        {critical ? <CriticalNotice readingMgdl={latest?.readingMgdl ?? null} /> : null}
+        {critical ? <CriticalNotice readingMgdl={reading?.readingMgdl ?? null} /> : null}
         {notice && !critical ? <View style={styles.pad}><AppText style={styles.notice}>{notice}</AppText></View> : null}
 
         {!critical && limitReached ? (
@@ -133,7 +143,36 @@ export function SuggestionScreen<T>({ kind, title, subtitle, request, card, butt
           </View>
         ) : null}
 
-        {!critical && !limitReached ? (
+        {!critical && waiting && latest ? (
+          <View style={styles.pad}>
+            <View style={styles.review}>
+              <SymbolView name={{ ios: 'stethoscope', android: 'medical_services', web: 'medical_services' }} size={20} tintColor={Brand.colors.primary} />
+              <View style={styles.reviewCopy}>
+                <AppText weight="bold" style={styles.reviewTitle}>{t('ai.review.waitingTitle')}</AppText>
+                <AppText style={styles.reviewText}>
+                  {latest.generatedAt
+                    ? t('ai.review.waitingText', { date: shortDay(latest.generatedAt, language), time: clockTime(latest.generatedAt) })
+                    : t('ai.review.waitingTextNow')}
+                </AppText>
+              </View>
+            </View>
+          </View>
+        ) : null}
+
+        {!critical && rejected && !busy ? (
+          <View style={styles.pad}>
+            <View style={[styles.review, styles.reviewRejected]}>
+              <SymbolView name={{ ios: 'xmark.circle.fill', android: 'cancel', web: 'cancel' }} size={20} tintColor={Brand.colors.danger} />
+              <View style={styles.reviewCopy}>
+                <AppText weight="bold" style={styles.reviewTitle}>{t('ai.review.rejectedTitle', { doctor: rejected.reviewerName || t('ai.review.yourDoctor') })}</AppText>
+                {rejected.doctorNote ? <AppText style={styles.reviewText}>{`"${rejected.doctorNote}"`}</AppText> : null}
+                <AppText style={styles.reviewFoot}>{t('ai.review.rejectedFoot')}</AppText>
+              </View>
+            </View>
+          </View>
+        ) : null}
+
+        {!critical && !limitReached && !waiting ? (
           <View style={styles.pad}>
             <PrimaryButton title={saved ? t('ai.generateNew') : t('ai.generate')} onPress={generate} loading={busy} />
             {usage ? <AppText style={styles.usage}>{usage.premium ? t('ai.usage.premium', { limit: PREMIUM_FAIR_USE.ai }) : t('ai.usage.free', { left: usage.left, limit: usage.limit })}</AppText> : null}
@@ -146,6 +185,8 @@ export function SuggestionScreen<T>({ kind, title, subtitle, request, card, butt
                   <PrimaryButton title={t('ai.upgrade')} variant="outline" onPress={() => router.push('/subscription')} style={styles.upgrade} />
                 ) : error.code === 'allergies-missing' ? (
                   <PrimaryButton title={t('ai.addAllergies')} variant="outline" onPress={() => router.push('/health-profile/edit')} style={styles.upgrade} />
+                ) : error.code === 'no-doctor' ? (
+                  <PrimaryButton title={t('ai.review.findDoctor')} variant="outline" onPress={() => router.push('/booking/find-doctor')} style={styles.upgrade} />
                 ) : null}
               </View>
             ) : null}
@@ -177,7 +218,7 @@ export function SuggestionScreen<T>({ kind, title, subtitle, request, card, butt
           </View>
         ) : null}
 
-        {loaded && !saved && !critical && !busy && !limitReached ? (
+        {loaded && !saved && !latest && !critical && !busy && !limitReached ? (
           <AppText style={styles.empty}>{t('ai.empty')}</AppText>
         ) : null}
 
@@ -188,6 +229,14 @@ export function SuggestionScreen<T>({ kind, title, subtitle, request, card, butt
                 {t('ai.generatedAt', { date: shortDay(saved.generatedAt, language), time: clockTime(saved.generatedAt) })}
               </AppText>
             ) : null}
+            {/* D67: who checked these, and their note. Suggestions from before the review have no doctor's name. */}
+            {saved.reviewerName ? (
+              <View style={[styles.pad, styles.checkedRow]}>
+                <SymbolView name={{ ios: 'checkmark.seal.fill', android: 'verified', web: 'verified' }} size={16} tintColor={Brand.colors.primary} />
+                <AppText weight="bold" style={styles.checked}>{t('ai.review.checkedBy', { doctor: saved.reviewerName })}</AppText>
+              </View>
+            ) : null}
+            {saved.doctorNote ? <AppText style={styles.doctorNote}>{t('ai.review.note', { note: saved.doctorNote })}</AppText> : null}
             {saved.items.map((item, index) => {
               const { title: name, text } = card(item);
               return (
@@ -235,6 +284,15 @@ const styles = StyleSheet.create({
   loader: { marginTop: 24 },
   empty: { color: Brand.colors.textMuted, fontSize: 15, lineHeight: 22, marginTop: 24, paddingHorizontal: Brand.sizes.screenPadding, textAlign: 'center' },
   when: { color: Brand.colors.textFaint, fontSize: 12, marginBottom: 4, marginTop: 20, paddingHorizontal: Brand.sizes.screenPadding },
+  review: { alignItems: 'flex-start', backgroundColor: Brand.colors.primaryTint, borderRadius: 16, flexDirection: 'row', gap: 12, marginTop: 4, marginBottom: 12, padding: 16 },
+  reviewRejected: { backgroundColor: Brand.colors.dangerTint },
+  reviewCopy: { flex: 1, gap: 4 },
+  reviewTitle: { fontSize: 15 },
+  reviewText: { color: Brand.colors.text, fontSize: 14, lineHeight: 21 },
+  reviewFoot: { color: Brand.colors.textMuted, fontSize: 13, lineHeight: 19 },
+  checkedRow: { alignItems: 'center', flexDirection: 'row', gap: 6, marginTop: 4 },
+  checked: { color: Brand.colors.primary, fontSize: 13 },
+  doctorNote: { color: Brand.colors.textMuted, fontSize: 14, fontStyle: 'italic', lineHeight: 21, marginTop: 6, paddingHorizontal: Brand.sizes.screenPadding },
   card: { gap: 20, marginHorizontal: Brand.sizes.screenPadding, marginTop: 16 },
   cardTop: { flexDirection: 'row', gap: 16 },
   iconWrap: { alignItems: 'center', backgroundColor: Brand.colors.primaryTint, borderRadius: 16, height: 48, justifyContent: 'center', width: 48 },

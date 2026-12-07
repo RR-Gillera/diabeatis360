@@ -54,3 +54,17 @@ test('the other server errors keep their meaning', () => {
   assert.equal(toAiError('not even an error').code, 'unknown');
   assert.equal(toAiError(undefined).code, 'unknown');
 });
+
+// DECISIONS.md D67: the doctor's review. The server's details.reason tells the "failed-precondition" refusals apart.
+const precondition = (details, message = 'x') => Object.assign(new Error(message), { code: 'functions/failed-precondition', details });
+
+test('D67: no doctor to review, a review still waiting, and an already-decided suggestion each have their own code', () => {
+  assert.equal(toAiError(precondition({ reason: 'no_doctor' })).code, 'no-doctor');
+  assert.equal(toAiError(precondition({ reason: 'review_pending' })).code, 'review-pending');
+  assert.equal(toAiError(precondition({ reason: 'already_reviewed' })).code, 'already-reviewed');
+});
+
+test('D67: a failed-precondition with no reason is still the allergy question (D25), as from an older server', () => {
+  assert.equal(toAiError(precondition(undefined)).code, 'allergies-missing');
+  assert.equal(toAiError(precondition({ reason: 'something-new' })).code, 'allergies-missing');
+});

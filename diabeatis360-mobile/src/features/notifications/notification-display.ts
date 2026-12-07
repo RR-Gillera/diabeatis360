@@ -4,7 +4,7 @@
 import { shortDay, translate, type Language, type MessageKey } from '@/i18n/translate';
 
 /** Same values as NotificationType in notification-service.ts (kept as plain strings so this file has no imports). */
-type Kind = 'glucose_alert' | 'booking_update' | 'message' | 'reminder' | 'announcement' | 'guardian_verification' | 'doctor_verification' | 'report_update' | 'wallet_update';
+type Kind = 'glucose_alert' | 'booking_update' | 'message' | 'reminder' | 'announcement' | 'guardian_verification' | 'doctor_verification' | 'report_update' | 'wallet_update' | 'ai_review';
 
 export type NotificationFilter = 'all' | 'appointments' | 'messages' | 'alerts';
 
@@ -33,6 +33,7 @@ const TITLES: Record<Kind, string> = {
   doctor_verification: 'Account verification',
   report_update: 'Reply to your report',
   wallet_update: 'Wallet',
+  ai_review: 'Doctor checked your AI suggestions',
 };
 
 export function notificationTitle(kind: Kind, language: Language = 'English') {

@@ -42,6 +42,7 @@ primary `#629C2C` in the frames; **in the build text and buttons use `#4D7C22`**
 | AI Diabetes Risk Prediction | 195:1959 | Dashboard (manuscript scope) |
 | AI Nutrition Scanner Camera View | 25:1092, 195:2908 | Nutrition Scanner |
 | Healthier Alternatives | 195:2960 | Nutrition Scanner |
+| **No frame yet (built by Claude, D69, the designer should add them):** My Scanned Products and one saved scan | Nutrition Scanner — `app/scan-history.tsx` (list: product, brand, rating pill, kcal · carbs, date; empty state with "Scan a Label"), `app/scan-details.tsx` (the 195:2908 result layout plus "Scanned <date>"). Entry points: a round history button left of the shutter on 25:1092, a Profile menu row "My Scanned Products", an outline button on the P-20 limit screen, and a "Saved to My Scanned Products · See all" line under a new result. |
 | Doctors Tab (directory) | 25:1472 | Appointment — green map pin as in the frame (2026-10-29). Initials (title skipped) instead of photos (no Storage on Spark, D18); no years of experience, because nothing in the data holds it (D34). |
 | Select Date & Time | 196:3110 | Appointment |
 | Payment Screen (mock GCash/Maya/Card) | 196:3245 | Appointment |
@@ -61,7 +62,7 @@ name. Built in batch 1 (patient):
 | [P-03] Verify Email | `app/verify-email.tsx`: **stays an emailed link**, the frame shows code boxes (D21, D24) |
 | [P-07] Edit Blood Sugar Log, [P-13] Empty - Glucose Log | `app/glucose-log.tsx` (calendar = date filter, no three-dots). **Not in the frame (team feedback 2026-11-22):** the line "Keep track of your daily blood sugar readings." under the title. |
 | [P-14] AI Generating, [P-15] AI Limit Reached | `features/ai/suggestion-screen.tsx`, `components/ui/limit-reached.tsx` |
-| [P-16] to [P-20] Scanner states | `app/scanner.tsx`, `features/scanner/scan-result.tsx`. Not built (barcode removed, D12): P-16's Barcode toggle and P-18's New Product form |
+| [P-16] to [P-20] Scanner states | `app/scanner.tsx`, `features/scanner/scan-result.tsx`. Not built (barcode removed, D12): P-16's Barcode toggle and P-18's New Product form. P-19 ("couldn't read") has two more wordings with no frame (D69): calories or carbohydrates not read, and numbers that don't add up; each adds "This try did not use up one of your scans." |
 | [P-21] My Appointments | `app/booking/my-appointments.tsx` (opened from the three-dots menu) |
 | [P-22] Notifications | `app/notifications.tsx` |
 | [P-23] Chat menu and confirm, [P-24] Chat ended, Consultation Chat (screenshot 2026-11-19) | `app/consultation/[id].tsx`: round avatar with a green dot and "● CONSULTATION ACTIVE" while the consultation is open (the dot is the consultation, not app presence), grey bubbles with the sender's initials on the left, times under the bubbles, "+" / smiley / round send. "+" shares the patient's blood sugar trend for the last 3 days as a chart in a message (`features/consultation/{glucose-trend.ts,trend-chart.tsx}`). **Deliberate differences:** the chart's days are dates, not "Day 1/2/3"; the appointment slot moved from the header into the privacy note; the smiley opens 8 quick emoji (the keyboard has the rest). **Frame error to fix:** in the screenshot the doctor is viewing (header = patient) but the patient's messages are the green ones on the right; the app always puts the viewer's own messages on the right. |

@@ -8,12 +8,12 @@ const { FieldValue } = require('firebase-admin/firestore')
 const { HttpsError } = require('firebase-functions/v2/https')
 
 const { interpretGlucose } = require('./glucose')
-const { hasPremium, startOfManilaDay } = require('./limits')
+const { hasPremium, manilaDayKey, startOfManilaDay } = require('./limits')
 const { assessRisk } = require('./risk')
 const { reserveSlot } = require('./usage')
 const {
-  buildLabelPrompt, buildRecommendationPrompt, buildRiskPrompt, cleanExercises, cleanLabel, cleanMeals, cleanRiskAdvice,
-  diabetesTypeOf, dislikedIngredients, exerciseSchema, labelSchema, LABEL_NUTRIENTS, mealSchema, parseAllergens, containsAllergen, riskSchema,
+  buildLabelPrompt, buildRecommendationPrompt, buildRiskPrompt, checkLabelReading, cleanExercises, cleanLabel, cleanMeals, cleanRiskAdvice,
+  diabetesTypeOf, dislikedIngredients, exerciseSchema, labelSchema, LABEL_NUTRIENTS, mealSchemaFor, parseAllergens, containsAllergen, riskSchema,
 } = require('./prompts')
 
 const CRITICAL_MESSAGE =
@@ -51,7 +51,36 @@ async function loadContext(db, uid) {
 // What the app is told is left today. Premium is "unlimited" in the app (a fair-use ceiling stays on the server), so null.
 const remainingFor = (premium, limit, used) => (premium ? null : Math.max(0, limit - used))
 
-/** Meal or exercise suggestions for the signed-in user. */
+// ---- the doctor's review (DECISIONS.md D67) -----------------------------------------------------------------------
+// Meal and exercise suggestions go to the patient's doctor first. "Their doctor" = a verified, active doctor the patient
+// shared their profile with by booking (Care_Links, D22): the same doctors who may already see the patient's readings,
+// so no new person sees the patient's data. The patient sees a suggestion only after a doctor approves it (review.js).
+const NO_DOCTOR_MESSAGE = 'Your doctor checks every AI suggestion before you see it. Book a consultation with a doctor first, then ask again.'
+const REVIEW_PENDING_MESSAGE = 'Your doctor is still checking your last suggestions. You can ask for new ones after they reply.'
+// A request nobody has answered for this long no longer stops a new one, so a doctor who is away cannot block the patient.
+const PENDING_BLOCKS_FOR_MS = 24 * 60 * 60 * 1000
+
+/** The patient's doctors who can review: linked by a booking (Care_Links), verified by an admin and active. */
+async function reviewingDoctors(db, uid) {
+  const links = await db.collection('Care_Links').where('patient_id', '==', uid).get()
+  const providerIds = [...new Set(links.docs.map((doc) => String(doc.get('provider_id') ?? '')).filter(Boolean))]
+  const providers = await Promise.all(providerIds.map((id) => db.doc(`Providers/${id}`).get()))
+  return providers.filter((snap) => snap.exists && snap.get('is_verified') === true && snap.get('is_active') !== false).map((snap) => snap.id)
+}
+
+/** Refuses a new request while one of the same kind is still waiting for the doctor (for up to a day). */
+async function requireNoPendingReview(db, uid, kind, now) {
+  const mine = await db.collection('AI_Suggestions').where('user_id', '==', uid).get()
+  const waiting = mine.docs.map((doc) => doc.data()).some((data) => data.suggestion_type === kind && data.review_status === 'pending'
+    && data.generated_at && now.getTime() - data.generated_at.toMillis() < PENDING_BLOCKS_FOR_MS)
+  if (waiting) throw new HttpsError('failed-precondition', REVIEW_PENDING_MESSAGE, { reason: 'review_pending' })
+}
+
+/**
+ * Meal or exercise suggestions for the signed-in user. Since D67 the result is NOT sent back to the app: it is saved for
+ * the patient's doctor, and the app shows it once a doctor approves it. Since D68 a meal is built only from
+ * Food_Database foods and its numbers are added up here, never written by Gemini.
+ */
 async function generateRecommendations({ db, uid, kind, callAi, now = new Date() }) {
   if (kind !== 'meal' && kind !== 'exercise') throw new HttpsError('invalid-argument', 'kind must be "meal" or "exercise".')
 
@@ -63,46 +92,69 @@ async function generateRecommendations({ db, uid, kind, callAi, now = new Date()
   }
   requireAllergies(profile)
 
-  // Take a slot before anything else is done (refused with 429 at the limit); it is given back unless a suggestion is saved.
+  // D67: someone must be able to review it, and one request of each kind waits at a time. Checked before a slot is taken,
+  // so neither refusal uses up one of the day's suggestions.
+  const doctors = await reviewingDoctors(db, uid)
+  if (!doctors.length) throw new HttpsError('failed-precondition', NO_DOCTOR_MESSAGE, { reason: 'no_doctor' })
+  await requireNoPendingReview(db, uid, kind, now)
+
+  // A meal is dropped if it has an allergen or an ingredient the person does not eat (D40). D68: those foods are not
+  // even offered to the model.
+  const avoid = [...parseAllergens(profile.allergies), ...dislikedIngredients(profile)]
+  let foods = []
+  if (kind === 'meal') {
+    const snapshot = await db.collection('Food_Database').where('status', '==', 'active').limit(40).get()
+    foods = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() })).filter((food) => !containsAllergen(food.food_name, avoid).length)
+    if (!foods.length) throw new HttpsError('unavailable', 'The food list is not ready yet, so meal suggestions are not available. Please try again later.')
+  }
+
+  // Take a slot before the Gemini call (refused with 429 at the limit); it is given back unless a suggestion is saved.
   const slot = await reserveSlot({ db, uid, feature: 'ai', premium, now })
   let keepSlot = false
   try {
-    let foods = []
-    if (kind === 'meal') {
-      const snapshot = await db.collection('Food_Database').where('status', '==', 'active').limit(40).get()
-      foods = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }))
-    }
-
-    // A meal is dropped if it has an allergen or an ingredient the person does not eat (D40).
-    const avoid = [...parseAllergens(profile.allergies), ...dislikedIngredients(profile)]
     const prompt = buildRecommendationPrompt({ kind, profile, reading, foods })
     let raw
     try {
-      raw = await callAi({ system: prompt.system, user: prompt.user, schema: kind === 'meal' ? mealSchema : exerciseSchema })
+      raw = await callAi({ system: prompt.system, user: prompt.user, schema: kind === 'meal' ? mealSchemaFor(foods.map((food) => food.id)) : exerciseSchema })
     } catch {
       throw new HttpsError('unavailable', 'The suggestion service is busy right now. Please try again in a moment.')
     }
 
-    const items = kind === 'meal' ? cleanMeals(raw?.items, avoid) : cleanExercises(raw?.items)
+    const items = kind === 'meal'
+      ? cleanMeals(raw?.items, avoid, foods)
+      : cleanExercises(raw?.items, { lowReading: reading?.interpretation === 'low' })
     if (!items.length) throw new HttpsError('unavailable', 'We could not prepare safe suggestions right now. Please try again.')
 
-    const saved = await db.collection('AI_Suggestions').add({
+    // Two documents (D67), written together. AI_Suggestions holds the request and its review; the patient can read it.
+    // The suggestions themselves wait in AI_Suggestion_Drafts, which only the patient's doctors (and admins) can read,
+    // because Firestore rules can hide a whole document but not one field. Approval copies them into `response`.
+    const suggestion = db.collection('AI_Suggestions').doc()
+    const batch = db.batch()
+    batch.set(suggestion, {
       user_id: uid,
       suggestion_type: kind,
       prompt: prompt.user.slice(0, 1500),
-      response: JSON.stringify(items),
       generated_at: FieldValue.serverTimestamp(),
+      review_status: 'pending',
+      // The Manila day whose count this used, so a rejection can give it back to the right day (review.js).
+      usage_day: manilaDayKey(now),
     })
+    batch.set(db.doc(`AI_Suggestion_Drafts/${suggestion.id}`), {
+      user_id: uid,
+      suggestion_type: kind,
+      response: JSON.stringify(items),
+      created_at: FieldValue.serverTimestamp(),
+    })
+    // D68: the foods a meal uses are known exactly (by id), so the links no longer guess from the meal's name.
+    if (kind === 'meal') {
+      for (const foodId of new Set(items.flatMap((meal) => meal.foods.map((food) => food.food_id)))) {
+        batch.set(db.collection('AI_Suggestions_Foods').doc(), { suggestion_id: suggestion.id, food_id: foodId })
+      }
+    }
+    await batch.commit()
     keepSlot = true
 
-    // Link the Filipino foods from the database that the suggestions actually name (AI_Suggestions_Foods).
-    if (kind === 'meal') {
-      await Promise.all(foods
-        .filter((food) => items.some((meal) => `${meal.name} ${meal.ingredients.join(' ')}`.toLowerCase().includes(String(food.food_name ?? '').toLowerCase()) && food.food_name))
-        .map((food) => db.collection('AI_Suggestions_Foods').add({ suggestion_id: saved.id, food_id: food.id })))
-    }
-
-    return { blocked: false, suggestion_id: saved.id, items, remaining: remainingFor(premium, slot.limit, slot.used) }
+    return { blocked: false, pending: true, suggestion_id: suggestion.id, items: [], remaining: remainingFor(premium, slot.limit, slot.used) }
   } finally {
     if (!keepSlot) await slot.release()
   }
@@ -110,6 +162,14 @@ async function generateRecommendations({ db, uid, kind, callAi, now = new Date()
 
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp']
 const MAX_BASE64_LENGTH = 7 * 1024 * 1024 // about 5 MB of image
+
+// Why a scan was refused, and what to do about it (D69). The app shows its own text for each `reason`, in the person's
+// language; this English message is for app builds older than D69, which show the message as sent.
+const RETAKE_MESSAGES = {
+  unreadable: 'We could not read that label. Try again in better light, holding the camera steady.',
+  missing: 'We could not read the calories or the carbohydrates. Move closer so the table fills the frame, and tilt a shiny package so the light does not reflect on the numbers.',
+  inconsistent: 'Some of the numbers did not add up, so part of the label may have been misread. Take the photo again, straight on and closer.',
+}
 
 /** Reads a nutrition label photo for the signed-in user. The image is sent to Gemini and never stored (D2). */
 async function analyzeLabel({ db, uid, image, callAi, now = new Date() }) {
@@ -134,11 +194,16 @@ async function analyzeLabel({ db, uid, image, callAi, now = new Date() }) {
     }
 
     const result = cleanLabel(raw, allergens, dislikedIngredients(profile))
-    if (!result.readable) {
-      // Not saved, so a blurry photo does not use up one of the day's scans (the slot is given back below).
+    // D69: Gemini could not read the label, or the numbers it read cannot be right. Either way nothing is shown or saved,
+    // so a bad photo does not use up one of the day's scans (the slot is given back below), and the person retakes it.
+    const reason = result.readable ? checkLabelReading(result) : 'unreadable'
+    if (reason) {
+      // Logged by reason only (no product, photo or person), so the team can see how often readings are refused.
+      if (reason !== 'unreadable') console.warn(`analyzeLabel: reading refused (${reason})`)
       return {
         readable: false,
-        message: 'We could not read that label. Try again in better light, holding the camera steady.',
+        reason,
+        message: RETAKE_MESSAGES[reason],
         remaining: remainingFor(premium, slot.limit, slot.used - 1),
       }
     }
@@ -249,4 +314,6 @@ async function predictRisk({ db, uid, callAi, now = new Date() }) {
   }
 }
 
-module.exports = { generateRecommendations, analyzeLabel, predictRisk, CRITICAL_MESSAGE, ALLERGIES_MESSAGE, containsAllergen }
+module.exports = {
+  generateRecommendations, analyzeLabel, predictRisk, CRITICAL_MESSAGE, ALLERGIES_MESSAGE, NO_DOCTOR_MESSAGE, REVIEW_PENDING_MESSAGE, containsAllergen,
+}
