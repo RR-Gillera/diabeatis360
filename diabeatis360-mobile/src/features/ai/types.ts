@@ -35,6 +35,8 @@ export type RecommendationResult<T> = {
   reason?: 'critical';
   message?: string;
   suggestion_id?: string;
+  /** True when the suggestions were made and now wait for a doctor's review (D67); `items` is then empty. */
+  pending?: boolean;
   items: T[];
   /** Free-plan generations left today, or null for Premium. */
   remaining: number | null;
@@ -66,7 +68,14 @@ export type LabelAnalysis =
     };
 
 /** A suggestion set saved by the function in AI_Suggestions, read back so details screens need no new AI call. */
-export type SavedSuggestion<T> = { id: string; kind: SuggestionKind; items: T[]; generatedAt: Date | null };
+/**
+ * A doctor's review of AI meal or exercise suggestions (D67). 'legacy' marks suggestions saved before reviews existed.
+ * The patient's copy holds the suggestions only once a doctor has approved them.
+ */
+export type ReviewStatus = 'pending' | 'approved' | 'rejected' | 'legacy';
+export type SuggestionReview = { status: ReviewStatus; reviewerName: string; note: string; reviewedAt: Date | null };
+
+export type SavedSuggestion<T> = { id: string; kind: SuggestionKind; items: T[]; generatedAt: Date | null; review: SuggestionReview };
 
 // ---- AI Diabetes Risk Prediction (DECISIONS.md D51) -----------------------------------------------------------
 // What functions/lib/handlers.js predictRisk returns. The level comes from the fixed rule in functions/lib/risk.js;

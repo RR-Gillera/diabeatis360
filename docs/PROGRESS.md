@@ -467,3 +467,17 @@ Append newest at the bottom. Format:
 - **Verified:** rules tests 741 pass / 0 fail; mobile tsc, lint clean, unit 302 pass / 0 fail; admin lint and build clean. Not yet tried on a phone.
 - **Gaps:** the doctor cannot cancel from the Appointments list itself (open the request first); the manuscript needs the new Bookings fields and test cases.
 - **Deployed 2026-12-05:** Firestore rules (D66 `validCancel`); admin panel to https://diabeatis360.web.app (Refunded label); OTA `644645cb-2b9c-48bc-bd5f-4ff425a67732` (channel preview, runtime 1.2.0, carries D65 + D66 app side); APK build `59f30276-a4e6-472a-8661-df3298c915ff` queued on EAS. **Still pending:** Vercel for D62 + D65 (CLI logged out: `npx vercel login`, then `npx vercel --prod` from `functions/`).
+
+## 2026-12-08 — Panel revisions: doctor reviews AI suggestions (D67); subscription fee write-up
+- **Built (D67):** AI meal and exercise suggestions now wait for any verified doctor to approve them. The server saves them as pending (`AI_Suggestions.response = '[]'`) plus an anonymous queue entry in `AI_Suggestion_Reviews`. A doctor approves, or rejects with a reason, through the new `reviewSuggestion` endpoint (a transaction, so the first decision wins). On approval the items are copied to the patient, and the patient gets an `ai_review` notification. The doctor dashboard shows an "AI suggestions to review" card, which opens `app/doctor/ai-reviews.tsx`. The scanner and AI Health Insights are unchanged.
+- **Files:** `functions/lib/handlers.js`, `functions/api/reviewSuggestion.js`, `functions/index.js`, `functions/test/{handlers,vercel-e2e}.test.js`, `firestore.rules`, `tests/firestore.rules.test.cjs`; mobile `features/ai/{types.ts,ai-service.ts,suggestion-screen.tsx,review-service.ts}`, `lib/ai.ts`, `app/doctor/{index.tsx,ai-reviews.tsx}`, `features/notifications/*`, `app/notifications.tsx`, `i18n/{en,fil}.ts`; docs DECISIONS (D67), FIRESTORE_SCHEMA, FIGMA_MAP, GO_LIVE (A17), MANUSCRIPT_CHANGES (E9, E10), `functions/README.md`, new `docs/SUBSCRIPTION_JUSTIFICATION.md`.
+- **Verified:**
+  - Rules: 751 pass.
+  - Handlers: 27/28. The failing test, "risk: the same Manila day shows the saved result again", also fails on unchanged `main`, so it was already failing before this work.
+  - Vercel end-to-end: 12/12.
+  - Mobile: tsc 0 errors, lint clean, unit 302 pass.
+  - Not yet tried on a phone or with real Gemini.
+- **Gaps:**
+  - Not deployed. Rules, Vercel and the OTA update must go out together (GO_LIVE A17).
+  - There are no Figma frames for the new states.
+  - The manuscript needs E9 and E10, and the team should add the two willingness-to-pay survey questions.

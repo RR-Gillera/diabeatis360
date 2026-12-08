@@ -15,7 +15,7 @@ const { onCall, HttpsError } = require('firebase-functions/v2/https')
 const { defineSecret } = require('firebase-functions/params')
 
 const { callGemini } = require('./lib/gemini')
-const { analyzeLabel, generateRecommendations, predictRisk } = require('./lib/handlers')
+const { analyzeLabel, generateRecommendations, predictRisk, reviewSuggestion } = require('./lib/handlers')
 const { joinCall } = require('./lib/calls')
 const { requireVerifiedEmail } = require('./lib/verified')
 const { settleBookings, topUpWallet, withdrawFromWallet } = require('./lib/wallet')
@@ -46,6 +46,10 @@ const askGemini = (args) => callGemini({
 
 exports.generateRecommendations = onCall(options, (request) =>
   generateRecommendations({ db: getFirestore(), uid: requireUser(request), kind: request.data && request.data.kind, callAi: askGemini }))
+
+// A verified doctor approves or rejects AI suggestions before the patient sees them (D67). No Gemini call, no secret.
+exports.reviewSuggestion = onCall({ region: options.region, timeoutSeconds: 30, memory: '256MiB', maxInstances: 5 }, (request) =>
+  reviewSuggestion({ db: getFirestore(), uid: requireUser(request), suggestionId: request.data && request.data.suggestionId, decision: request.data && request.data.decision, note: request.data && request.data.note }))
 
 exports.predictRisk = onCall(options, (request) =>
   predictRisk({ db: getFirestore(), uid: requireUser(request), callAi: askGemini }))

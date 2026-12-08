@@ -47,7 +47,10 @@ export function SuggestionScreen<T>({ kind, title, subtitle, request, card, butt
   const goBack = useSafeBack('/user-home');
   const { uid } = useAuth();
   const { t, language } = useT();
+  // `saved`: the newest suggestions the patient may see (doctor-approved, D67). `lastRequest`: the newest request in any
+  // state, so the screen can say it is waiting for a doctor, or why a doctor did not approve it.
   const [saved, setSaved] = useState<SavedSuggestion<T> | null>(null);
+  const [lastRequest, setLastRequest] = useState<SavedSuggestion<T> | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [latest, setLatest] = useState<GlucoseLogEntry | null>(null);
   const [busy, setBusy] = useState(false);
@@ -60,7 +63,12 @@ export function SuggestionScreen<T>({ kind, title, subtitle, request, card, butt
 
   useEffect(() => {
     if (!uid) return;
-    return subscribeToLatestSuggestion<T>(uid, kind, (value) => { setSaved(value); setLoaded(true); }, () => setLoaded(true));
+    return subscribeToLatestSuggestion<T>(
+      uid,
+      kind,
+      ({ latest: newest, viewable }) => { setLastRequest(newest); setSaved(viewable); setLoaded(true); },
+      () => setLoaded(true),
+    );
   }, [uid, kind]);
 
   useEffect(() => {
@@ -102,6 +110,9 @@ export function SuggestionScreen<T>({ kind, title, subtitle, request, card, butt
   };
 
   const critical = latest?.interpretation === 'critical';
+  // A request waiting for a doctor (D67): no new one until it is reviewed, so doctors are not sent duplicates.
+  const waiting = lastRequest?.review.status === 'pending';
+  const rejected = lastRequest?.review.status === 'rejected' ? lastRequest.review : null;
   // Only the Free plan's limit offers Premium; Premium's fair-use ceiling and the system-wide cap do not (D20).
   const limitReached = freeLimit !== null || (error?.code === 'limit');
   const limitCount = freeLimit ?? FREE_LIMITS.ai;
@@ -133,7 +144,32 @@ export function SuggestionScreen<T>({ kind, title, subtitle, request, card, butt
           </View>
         ) : null}
 
-        {!critical && !limitReached ? (
+        {!critical && waiting ? (
+          <View style={styles.pad}>
+            <View style={styles.review}>
+              <SymbolView name={{ ios: 'stethoscope', android: 'medical_services', web: 'medical_services' }} size={20} tintColor={Brand.colors.primary} />
+              <View style={styles.reviewCopy}>
+                <AppText weight="bold" style={styles.reviewTitle}>{t('ai.review.waitingTitle')}</AppText>
+                <AppText style={styles.reviewText}>{t('ai.review.waitingText')}</AppText>
+              </View>
+            </View>
+          </View>
+        ) : null}
+
+        {!critical && rejected ? (
+          <View style={styles.pad}>
+            <View style={[styles.review, styles.reviewRejected]}>
+              <SymbolView name={{ ios: 'xmark.circle.fill', android: 'cancel', web: 'cancel' }} size={20} tintColor={Brand.colors.danger} />
+              <View style={styles.reviewCopy}>
+                <AppText weight="bold" style={styles.reviewTitle}>{t('ai.review.rejectedTitle', { doctor: rejected.reviewerName })}</AppText>
+                {rejected.note ? <AppText style={styles.reviewText}>&ldquo;{rejected.note}&rdquo;</AppText> : null}
+                <AppText style={styles.reviewText}>{t('ai.review.rejectedText')}</AppText>
+              </View>
+            </View>
+          </View>
+        ) : null}
+
+        {!critical && !limitReached && !waiting ? (
           <View style={styles.pad}>
             <PrimaryButton title={saved ? t('ai.generateNew') : t('ai.generate')} onPress={generate} loading={busy} />
             {usage ? <AppText style={styles.usage}>{usage.premium ? t('ai.usage.premium', { limit: PREMIUM_FAIR_USE.ai }) : t('ai.usage.free', { left: usage.left, limit: usage.limit })}</AppText> : null}
@@ -177,7 +213,7 @@ export function SuggestionScreen<T>({ kind, title, subtitle, request, card, butt
           </View>
         ) : null}
 
-        {loaded && !saved && !critical && !busy && !limitReached ? (
+        {loaded && !saved && !lastRequest && !critical && !busy && !limitReached ? (
           <AppText style={styles.empty}>{t('ai.empty')}</AppText>
         ) : null}
 
@@ -187,6 +223,12 @@ export function SuggestionScreen<T>({ kind, title, subtitle, request, card, butt
               <AppText style={styles.when}>
                 {t('ai.generatedAt', { date: shortDay(saved.generatedAt, language), time: clockTime(saved.generatedAt) })}
               </AppText>
+            ) : null}
+            {saved.review.status === 'approved' && saved.review.reviewerName ? (
+              <View style={styles.reviewedRow}>
+                <SymbolView name={{ ios: 'checkmark.seal.fill', android: 'verified', web: 'verified' }} size={14} tintColor={Brand.colors.primary} />
+                <AppText weight="bold" style={styles.reviewedText}>{t('ai.review.approvedBy', { doctor: saved.review.reviewerName })}</AppText>
+              </View>
             ) : null}
             {saved.items.map((item, index) => {
               const { title: name, text } = card(item);
@@ -242,6 +284,13 @@ const styles = StyleSheet.create({
   cardTitle: { fontSize: 18 },
   cardText: { color: Brand.colors.textMuted, fontSize: 14, lineHeight: 22 },
   viewButton: { height: 48 },
+  review: { alignItems: 'flex-start', backgroundColor: Brand.colors.primaryTint, borderRadius: 16, flexDirection: 'row', gap: 12, marginBottom: 12, padding: 16 },
+  reviewRejected: { backgroundColor: Brand.colors.dangerTint },
+  reviewCopy: { flex: 1, gap: 4 },
+  reviewTitle: { color: Brand.colors.text, fontSize: 15 },
+  reviewText: { color: Brand.colors.textMuted, fontSize: 14, lineHeight: 21 },
+  reviewedRow: { alignItems: 'center', flexDirection: 'row', gap: 6, paddingHorizontal: Brand.sizes.screenPadding },
+  reviewedText: { color: Brand.colors.primary, fontSize: 13 },
   preparing: { alignItems: 'center', flexDirection: 'row', gap: 8, justifyContent: 'center', marginTop: 20 },
   preparingText: { color: Brand.colors.primary, fontSize: 15 },
   skeleton: { gap: 14, marginTop: 16 },

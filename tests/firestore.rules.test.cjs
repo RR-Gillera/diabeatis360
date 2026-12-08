@@ -1234,6 +1234,21 @@ const without = (data, key) => Object.fromEntries(Object.entries(data).filter(([
   await deny('D54: doctor setup cannot claim has_photo without saving the photo', newDoctor(false));
   await allow('D54: doctor setup saves the profile and the photo together', newDoctor(true));
 
+  // ---- D67: AI suggestions wait for a doctor's review; the queue is for verified doctors only, written only by the server
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'AI_Suggestion_Reviews/rv1'), { suggestion_type: 'meal', items: '[]', patient: { diabetes_type: 'Type 2' }, status: 'pending' });
+  });
+  await allow('D67: a verified doctor reads the review queue', getDocs(query(collection(d1, 'AI_Suggestion_Reviews'), where('status', '==', 'pending'))));
+  await allow('D67: a verified doctor reads one suggestion to review', getDoc(doc(d1, 'AI_Suggestion_Reviews/rv1')));
+  await allow('D67: a verified doctor with no bookings can review too (the queue holds no identity)', getDoc(doc(d9, 'AI_Suggestion_Reviews/rv1')));
+  await allow('D67: an admin reads the queue', getDocs(collection(a1, 'AI_Suggestion_Reviews')));
+  await deny('D67: an unverified doctor cannot read the queue', getDocs(query(collection(d5, 'AI_Suggestion_Reviews'), where('status', '==', 'pending'))));
+  await deny('D67: a patient cannot read the suggestions before approval', getDoc(doc(p1, 'AI_Suggestion_Reviews/rv1')));
+  await deny('D67: a patient cannot list the queue', getDocs(collection(p1, 'AI_Suggestion_Reviews')));
+  await deny('D67: a doctor cannot approve from the app (only the server decides)', updateDoc(doc(d1, 'AI_Suggestion_Reviews/rv1'), { status: 'approved' }));
+  await deny('D67: a doctor cannot mark the patient copy approved from the app', updateDoc(doc(d1, 'AI_Suggestions/s1'), { review_status: 'approved', response: '[1]' }));
+  await deny('D67: nobody can add a suggestion to the queue from an app', setDoc(doc(p1, 'AI_Suggestion_Reviews/fake'), { status: 'approved', items: '[]' }));
+
   // ---- default deny
   await deny('unknown collection read', getDoc(doc(p1, 'Secrets/x')));
   await deny('unknown collection write', setDoc(doc(a1, 'Secrets/x'), { a: 1 }));

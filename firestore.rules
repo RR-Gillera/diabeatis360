@@ -1079,6 +1079,15 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
+    // AI meal and exercise suggestions waiting for a doctor (D67, panel revision). The patient's own AI_Suggestions copy
+    // holds no suggestions until a doctor approves; the suggestions wait here, with only what a doctor needs to judge
+    // them (diabetes type, allergies, diet, activity, latest reading) and no name or user id. Any verified, active doctor
+    // can read the queue; the decision is written only by the server's reviewSuggestion (Admin SDK), never by an app.
+    match /AI_Suggestion_Reviews/{suggestionId} {
+      allow read: if isVerifiedDoctor() || isAdmin();
+      allow create, update, delete: if false;
+    }
+
     match /AI_Suggestions_Foods/{docId} {
       // A link row is visible only to the owner of the suggestion it points to; the function creates it.
       allow read: if signedIn() && (

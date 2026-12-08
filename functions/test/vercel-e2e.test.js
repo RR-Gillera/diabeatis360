@@ -141,13 +141,16 @@ async function patient({ reading = 110, allergies = 'peanuts' } = {}) {
   return uid
 }
 
-test('meals through Vercel: allergen removed, saved for this user', { skip }, async () => {
+test('meals through Vercel: allergen removed, saved for this user, waiting for a doctor (D67)', { skip }, async () => {
   const uid = await patient()
   const result = await client.call('generateRecommendations', { kind: 'meal' })
   assert.equal(result.blocked, false)
-  assert.deepEqual(result.items.map((meal) => meal.name), ['Chicken Tinola', 'Grilled Bangus'])
+  assert.equal(result.pending, true)
+  assert.deepEqual(result.items, [], 'no suggestion reaches the phone before a doctor approves it')
   const saved = await db.collection('AI_Suggestions').where('user_id', '==', uid).get()
   assert.equal(saved.size, 1)
+  const review = (await db.doc(`AI_Suggestion_Reviews/${saved.docs[0].id}`).get()).data()
+  assert.deepEqual(JSON.parse(review.items).map((meal) => meal.name), ['Chicken Tinola', 'Grilled Bangus'])
 })
 
 test('exercise through Vercel, then the Free plan refuses the third generation of the day (429)', { skip }, async () => {

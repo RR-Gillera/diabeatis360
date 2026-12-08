@@ -44,7 +44,7 @@ test.before(() => {
 })
 
 async function reset() {
-  for (const name of ['Users', 'Glucose_Logs', 'Subscriptions', 'AI_Suggestions', 'AI_Suggestions_Foods', 'Nutrition_Scans', 'Food_Database', 'Usage_Counters']) {
+  for (const name of ['Users', 'Glucose_Logs', 'Subscriptions', 'AI_Suggestions', 'AI_Suggestions_Foods', 'Nutrition_Scans', 'Food_Database', 'Usage_Counters', 'AI_Suggestion_Reviews', 'Providers', 'Notifications']) {
     const snapshot = await db.collection(name).get()
     await Promise.all(snapshot.docs.map((doc) => doc.ref.delete()))
   }
@@ -62,7 +62,9 @@ test('meal suggestions: allergen removed, saved, foods linked, quota counted', {
 
   const result = await generateRecommendations({ db, uid: 'u1', kind: 'meal', callAi: ai })
   assert.equal(result.blocked, false)
-  assert.deepEqual(result.items.map((meal) => meal.name), ['Chicken Tinola', 'Grilled Bangus'], 'the peanut dish must be removed')
+  // D67: the suggestions wait for a doctor, so none are sent back to the phone.
+  assert.equal(result.pending, true)
+  assert.deepEqual(result.items, [])
   assert.equal(result.remaining, 1)
   assert.equal(ai.calls, 1)
 
@@ -70,6 +72,15 @@ test('meal suggestions: allergen removed, saved, foods linked, quota counted', {
   assert.equal(saved.size, 1)
   assert.equal(saved.docs[0].data().user_id, 'u1')
   assert.equal(saved.docs[0].data().suggestion_type, 'meal')
+  assert.equal(saved.docs[0].data().review_status, 'pending')
+  assert.equal(saved.docs[0].data().response, '[]', 'the patient\'s copy holds no suggestions before approval')
+  const review = (await db.doc(`AI_Suggestion_Reviews/${saved.docs[0].id}`).get()).data()
+  assert.deepEqual(JSON.parse(review.items).map((meal) => meal.name), ['Chicken Tinola', 'Grilled Bangus'], 'the peanut dish must be removed')
+  assert.equal(review.status, 'pending')
+  assert.equal(review.patient.diabetes_type, 'Type 2')
+  assert.deepEqual(review.patient.allergies, ['peanuts'])
+  assert.equal(review.patient.latest_reading.mgdl, 110)
+  assert.equal(JSON.stringify(review).includes('u1'), false, 'the review holds no user id or name')
   assert.match(saved.docs[0].data().prompt, /Type 2/)
   assert.match(saved.docs[0].data().prompt, /peanuts/)
   assert.match(saved.docs[0].data().prompt, /Bangus/)
@@ -340,7 +351,7 @@ test('without an allergy answer every AI feature is refused: no Gemini call, not
   // "None" is an answer: the same person may now generate.
   await db.doc('Users/uNoAllergies').update({ allergies: 'None' })
   const result = await generateRecommendations({ db, uid: 'uNoAllergies', kind: 'meal', callAi: ai })
-  assert.ok(result.items.length > 0)
+  assert.equal(result.pending, true)
 })
 
 // ---- AI Diabetes Risk Prediction (DECISIONS.md D51) -------------------------------------------------------------
@@ -444,4 +455,77 @@ test('risk: a Free patient who already used both meal/exercise generations still
   const ai = fakeAi(exercisesAnswer)
   for (let i = 0; i < FREE_LIMITS.ai; i += 1) await generateRecommendations({ db, uid: 'rk6', kind: 'exercise', callAi: ai, now: RISK_NOW })
   assert.equal((await predictRisk({ db, uid: 'rk6', callAi: fakeAi(riskAnswer), now: RISK_NOW })).status, 'ok')
+})
+
+// ---- Doctor review of AI suggestions (DECISIONS.md D67, panel revision) -----------------------------------------
+const { reviewSuggestion } = require('../lib/handlers')
+
+async function pendingMeal(uid) {
+  await addUser(uid, { language_preference: 'English' })
+  await addReading(uid, 140)
+  const { suggestion_id: id } = await generateRecommendations({ db, uid, kind: 'meal', callAi: fakeAi(mealsAnswer) })
+  return id
+}
+const addDoctor = (uid, extra = {}) => db.doc(`Providers/${uid}`).set({ full_name: 'Jose Rizal', is_verified: true, is_active: true, ...extra })
+
+test('D67: a verified doctor approves; only then does the patient\'s copy hold the suggestions, and the patient is told', { skip }, async () => {
+  await reset()
+  const id = await pendingMeal('rv1')
+  await addDoctor('doc1')
+  assert.deepEqual(await reviewSuggestion({ db, uid: 'doc1', suggestionId: id, decision: 'approve' }), { status: 'approved' })
+  const patientCopy = (await db.doc(`AI_Suggestions/${id}`).get()).data()
+  assert.equal(patientCopy.review_status, 'approved')
+  assert.equal(patientCopy.reviewer_name, 'Dr. Jose Rizal')
+  assert.deepEqual(JSON.parse(patientCopy.response).map((meal) => meal.name), ['Chicken Tinola', 'Grilled Bangus'])
+  assert.equal((await db.doc(`AI_Suggestion_Reviews/${id}`).get()).data().reviewed_by, 'doc1')
+  const notes = (await db.collection('Notifications').where('user_id', '==', 'rv1').get()).docs.map((doc) => doc.data())
+  assert.equal(notes.length, 1)
+  assert.equal(notes[0].notification_type, 'ai_review')
+  assert.equal(notes[0].related_id, 'meal')
+  assert.match(notes[0].message, /^Dr\. Jose Rizal reviewed your meal suggestions/)
+})
+
+test('D67: a rejection needs a reason, keeps the suggestions from the patient, and tells them why', { skip }, async () => {
+  await reset()
+  const id = await pendingMeal('rv2')
+  await addDoctor('doc1', { full_name: 'Dr. Ana Cruz' })
+  assert.equal(await code(reviewSuggestion({ db, uid: 'doc1', suggestionId: id, decision: 'reject', note: '' })), 'invalid-argument')
+  assert.equal(await code(reviewSuggestion({ db, uid: 'doc1', suggestionId: id, decision: 'reject', note: 'x'.repeat(301) })), 'invalid-argument')
+  await reviewSuggestion({ db, uid: 'doc1', suggestionId: id, decision: 'reject', note: 'Too much rice for your readings.' })
+  const patientCopy = (await db.doc(`AI_Suggestions/${id}`).get()).data()
+  assert.equal(patientCopy.review_status, 'rejected')
+  assert.equal(patientCopy.response, '[]', 'rejected suggestions never reach the patient')
+  assert.equal(patientCopy.review_note, 'Too much rice for your readings.')
+  assert.equal(patientCopy.reviewer_name, 'Dr. Ana Cruz', 'no double "Dr."')
+  const note = (await db.collection('Notifications').where('user_id', '==', 'rv2').get()).docs[0].data()
+  assert.match(note.message, /did not approve your meal suggestions: "Too much rice for your readings\."/)
+})
+
+test('D67: only a verified, active doctor may review, and the first decision wins', { skip }, async () => {
+  await reset()
+  const id = await pendingMeal('rv3')
+  await addDoctor('docPending', { is_verified: false })
+  await addDoctor('docOff', { is_active: false })
+  await addDoctor('docA')
+  await addDoctor('docB')
+  assert.equal(await code(reviewSuggestion({ db, uid: 'rv3', suggestionId: id, decision: 'approve' })), 'permission-denied', 'the patient cannot approve their own')
+  assert.equal(await code(reviewSuggestion({ db, uid: 'docPending', suggestionId: id, decision: 'approve' })), 'permission-denied')
+  assert.equal(await code(reviewSuggestion({ db, uid: 'docOff', suggestionId: id, decision: 'approve' })), 'permission-denied')
+  await reviewSuggestion({ db, uid: 'docA', suggestionId: id, decision: 'approve' })
+  assert.equal(await code(reviewSuggestion({ db, uid: 'docB', suggestionId: id, decision: 'reject', note: 'No.' })), 'failed-precondition')
+  assert.equal((await db.doc(`AI_Suggestions/${id}`).get()).data().review_status, 'approved')
+  assert.equal(await code(reviewSuggestion({ db, uid: 'docA', suggestionId: 'missing', decision: 'approve' })), 'not-found')
+  assert.equal(await code(reviewSuggestion({ db, uid: 'docA', suggestionId: '../x', decision: 'approve' })), 'invalid-argument')
+  assert.equal(await code(reviewSuggestion({ db, uid: 'docA', suggestionId: id, decision: 'maybe' })), 'invalid-argument')
+})
+
+test('D67: a Filipino-language patient is told in Filipino', { skip }, async () => {
+  await reset()
+  await addUser('rv4', { language_preference: 'Filipino' })
+  const { suggestion_id: id } = await generateRecommendations({ db, uid: 'rv4', kind: 'exercise', callAi: fakeAi(exercisesAnswer) })
+  await addDoctor('doc1')
+  await reviewSuggestion({ db, uid: 'doc1', suggestionId: id, decision: 'approve' })
+  const note = (await db.collection('Notifications').where('user_id', '==', 'rv4').get()).docs[0].data()
+  assert.equal(note.related_id, 'exercise')
+  assert.match(note.message, /^Sinuri ni Dr\. Jose Rizal ang iyong mga mungkahing ehersisyo/)
 })

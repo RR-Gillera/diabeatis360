@@ -8,6 +8,7 @@ import { TabHeader } from '@/components/ui/tab-header';
 import { Brand } from '@/constants/theme';
 import { useAuth } from '@/features/auth/auth-context';
 import { initialsOf } from '@/features/booking/appointment-tabs';
+import { subscribeToPendingReviews } from '@/features/ai/review-service';
 import { subscribeToBookingsForProvider } from '@/features/booking/booking-service';
 import { formatApptTime, formatFee, shortApptDay } from '@/features/booking/booking-ui';
 import { manilaDayKey } from '@/features/booking/manila-time';
@@ -58,6 +59,13 @@ export default function DoctorHomeScreen() {
   useEffect(() => {
     if (!uid) return;
     return subscribeToNotifications(uid, setActivity, () => {});
+  }, [uid]);
+  // AI suggestions waiting for a doctor (D67). null hides the card: still loading, or an unverified doctor (the rules
+  // let only verified doctors read the queue).
+  const [reviewCount, setReviewCount] = useState<number | null>(null);
+  useEffect(() => {
+    if (!uid) return;
+    return subscribeToPendingReviews((reviews) => setReviewCount(reviews.length), () => setReviewCount(null));
   }, [uid]);
 
   // The clock moves once a minute, so "In 15 mins" and "Available now" stay true while the dashboard is left open.
@@ -143,6 +151,21 @@ export default function DoctorHomeScreen() {
               <Text style={styles.alertTitle}>{t('doctor.notif.walletHidden')}</Text>
               <Text style={styles.alertText}>{t('doctor.walletHiddenCard')}</Text>
             </View>
+          </Pressable>
+        ) : null}
+
+        {reviewCount !== null ? (
+          <Pressable accessibilityRole="button" style={[styles.alert, styles.alertReview]} onPress={() => router.push('/doctor/ai-reviews' as Href)}>
+            <View style={[styles.alertIcon, styles.alertIconReview]}>
+              <SymbolView name={{ ios: 'sparkle', android: 'auto_awesome', web: 'auto_awesome' }} size={16} tintColor={homeColors.green} />
+            </View>
+            <View style={styles.alertCopy}>
+              <Text style={styles.alertTitle}>{t('doctor.aiReview.title')}</Text>
+              <Text style={styles.alertText}>
+                {reviewCount === 0 ? t('doctor.aiReview.cardNone') : reviewCount === 1 ? t('doctor.aiReview.cardOne') : t('doctor.aiReview.cardMany', { count: reviewCount })}
+              </Text>
+            </View>
+            <SymbolView name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }} size={14} tintColor={homeColors.textFaint} />
           </Pressable>
         ) : null}
 
@@ -281,6 +304,8 @@ const styles = StyleSheet.create({
   alertIcon: { alignItems: 'center', backgroundColor: 'rgba(251, 146, 60, 0.14)', borderRadius: 16, height: 32, justifyContent: 'center', width: 32 },
   alertDanger: { backgroundColor: '#FBE6E9' },
   alertIconDanger: { backgroundColor: 'rgba(217, 54, 79, 0.14)' },
+  alertReview: { backgroundColor: homeColors.greenTint },
+  alertIconReview: { backgroundColor: 'rgba(98, 156, 44, 0.16)' },
   alertCopy: { flex: 1 },
   alertTitle: { color: '#0F172A', fontFamily: Brand.font.extraBold, fontSize: 14 },
   alertText: { color: homeColors.textMuted, fontFamily: Brand.font.regular, fontSize: 12, lineHeight: 18, marginTop: 2 },

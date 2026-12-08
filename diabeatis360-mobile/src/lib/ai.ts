@@ -52,6 +52,14 @@ export function requestLabelAnalysis(imageBase64: string, mimeType: 'image/jpeg'
   return call<{ imageBase64: string; mimeType: string }, LabelAnalysis>('analyzeLabel', { imageBase64, mimeType });
 }
 
+/**
+ * A verified doctor approves or rejects AI meal or exercise suggestions before the patient sees them (DECISIONS.md D67).
+ * The server checks the doctor, saves the decision, and notifies the patient; a rejection needs a reason.
+ */
+export function reviewAiSuggestion(suggestionId: string, decision: 'approve' | 'reject', note = '') {
+  return call<{ suggestionId: string; decision: string; note: string }, { status: 'approved' | 'rejected' }>('reviewSuggestion', { suggestionId, decision, note });
+}
+
 /** The daily diabetes risk assessment (DECISIONS.md D51). The server decides everything; the app sends nothing. */
 export function requestRiskAssessment() {
   return call<Record<string, never>, RiskResult>('predictRisk', {});

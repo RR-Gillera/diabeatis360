@@ -86,13 +86,30 @@ async function generateRecommendations({ db, uid, kind, callAi, now = new Date()
     const items = kind === 'meal' ? cleanMeals(raw?.items, avoid) : cleanExercises(raw?.items)
     if (!items.length) throw new HttpsError('unavailable', 'We could not prepare safe suggestions right now. Please try again.')
 
-    const saved = await db.collection('AI_Suggestions').add({
+    // A doctor approves the suggestions before the patient can see them (D67, panel revision). They are saved in two
+    // places, in one batch:
+    //   AI_Suggestions/{id}         the patient's copy: NO suggestions yet (response '[]'), only "waiting for review";
+    //   AI_Suggestion_Reviews/{id}  the suggestions plus what a doctor needs to judge them, readable only by verified
+    //                               doctors and admins. It holds no name or user id, so a reviewer cannot tell who it is.
+    // The suggestions are not sent back to the phone either, so even a modified app cannot show them before approval.
+    const saved = db.collection('AI_Suggestions').doc()
+    const batch = db.batch()
+    batch.set(saved, {
       user_id: uid,
       suggestion_type: kind,
       prompt: prompt.user.slice(0, 1500),
-      response: JSON.stringify(items),
+      response: '[]',
+      review_status: 'pending',
       generated_at: FieldValue.serverTimestamp(),
     })
+    batch.set(db.doc(`AI_Suggestion_Reviews/${saved.id}`), {
+      suggestion_type: kind,
+      items: JSON.stringify(items),
+      patient: reviewContext(profile, reading),
+      status: 'pending',
+      created_at: FieldValue.serverTimestamp(),
+    })
+    await batch.commit()
     keepSlot = true
 
     // Link the Filipino foods from the database that the suggestions actually name (AI_Suggestions_Foods).
@@ -102,10 +119,100 @@ async function generateRecommendations({ db, uid, kind, callAi, now = new Date()
         .map((food) => db.collection('AI_Suggestions_Foods').add({ suggestion_id: saved.id, food_id: food.id })))
     }
 
-    return { blocked: false, suggestion_id: saved.id, items, remaining: remainingFor(premium, slot.limit, slot.used) }
+    return { blocked: false, pending: true, suggestion_id: saved.id, items: [], remaining: remainingFor(premium, slot.limit, slot.used) }
   } finally {
     if (!keepSlot) await slot.release()
   }
+}
+
+/** What a reviewing doctor sees about the patient (D67): only what is needed to judge the suggestions, no identity. */
+function reviewContext(profile, reading) {
+  return {
+    diabetes_type: diabetesTypeOf(profile.diabetes_type) || '',
+    allergies: parseAllergens(profile.allergies),
+    disliked: dislikedIngredients(profile),
+    diet: String(profile.dietary_preference ?? ''),
+    activity_level: String(profile.activity_level ?? ''),
+    latest_reading: reading
+      ? { mgdl: Number(reading.reading_mgdl), context: reading.context === 'after_meal' ? 'after_meal' : 'before_meal', interpretation: reading.interpretation }
+      : null,
+  }
+}
+
+const withTitle = (name) => (/^dr\.?\s/i.test(name) ? name : `Dr. ${name}`)
+const REVIEW_NOTE_MAX = 300
+
+/** The patient's notification about the review, in their language (the doctor's note is shown as written). */
+function reviewMessage({ approved, kind, doctor, note, language }) {
+  if (language === 'Filipino') {
+    const what = kind === 'meal' ? 'mga mungkahing pagkain' : 'mga mungkahing ehersisyo'
+    return approved
+      ? `Sinuri ni ${doctor} ang iyong ${what}. Maaari mo na itong tingnan.`
+      : `Hindi inaprubahan ni ${doctor} ang iyong ${what}: "${note}". Maaari kang humingi ng bago.`
+  }
+  const what = kind === 'meal' ? 'meal suggestions' : 'exercise suggestions'
+  return approved
+    ? `${doctor} reviewed your ${what}. They are ready to view.`
+    : `${doctor} did not approve your ${what}: "${note}". You can ask for new ones.`
+}
+
+/**
+ * A verified doctor approves or rejects AI meal or exercise suggestions (D67). Only a verified, active doctor may
+ * review, the first decision wins (a transaction, so two doctors cannot both decide), and a rejection needs a reason
+ * the patient will read. Approving copies the suggestions into the patient's AI_Suggestions document, which is when
+ * the patient can see them for the first time. The patient is notified either way.
+ */
+async function reviewSuggestion({ db, uid, suggestionId, decision, note }) {
+  if (typeof suggestionId !== 'string' || !/^[A-Za-z0-9_-]{1,200}$/.test(suggestionId)) throw new HttpsError('invalid-argument', 'That suggestion is not valid.')
+  if (decision !== 'approve' && decision !== 'reject') throw new HttpsError('invalid-argument', 'decision must be "approve" or "reject".')
+  const reason = String(note ?? '').trim()
+  if (decision === 'reject' && reason.length < 3) throw new HttpsError('invalid-argument', 'Please write a short reason for the patient.')
+  if (reason.length > REVIEW_NOTE_MAX) throw new HttpsError('invalid-argument', `Keep the reason under ${REVIEW_NOTE_MAX} characters.`)
+
+  const doctorSnap = await db.doc(`Providers/${uid}`).get()
+  const doctor = doctorSnap.exists ? doctorSnap.data() : null
+  if (!doctor || doctor.is_verified !== true || doctor.is_active === false) {
+    throw new HttpsError('permission-denied', 'Only a verified doctor can review AI suggestions.')
+  }
+  const doctorName = withTitle(String(doctor.full_name || 'your doctor').trim())
+
+  const reviewRef = db.doc(`AI_Suggestion_Reviews/${suggestionId}`)
+  const suggestionRef = db.doc(`AI_Suggestions/${suggestionId}`)
+  const approved = decision === 'approve'
+  const outcome = await db.runTransaction(async (tx) => {
+    const [reviewSnap, suggestionSnap] = await Promise.all([tx.get(reviewRef), tx.get(suggestionRef)])
+    if (!reviewSnap.exists || !suggestionSnap.exists) throw new HttpsError('not-found', 'That suggestion no longer exists.')
+    const review = reviewSnap.data()
+    if (review.status !== 'pending') throw new HttpsError('failed-precondition', 'Another doctor has already reviewed this.')
+    const decided = { status: approved ? 'approved' : 'rejected', reviewed_by: uid, reviewer_name: doctorName, note: reason, reviewed_at: FieldValue.serverTimestamp() }
+    tx.update(reviewRef, decided)
+    tx.update(suggestionRef, {
+      review_status: decided.status,
+      reviewer_name: doctorName,
+      review_note: reason,
+      reviewed_at: FieldValue.serverTimestamp(),
+      ...(approved ? { response: review.items } : {}),
+    })
+    return { patientId: suggestionSnap.data().user_id, kind: review.suggestion_type }
+  })
+
+  try {
+    const patient = (await db.doc(`Users/${outcome.patientId}`).get()).data() ?? {}
+    await db.collection('Notifications').add({
+      user_id: outcome.patientId,
+      notification_type: 'ai_review',
+      message: reviewMessage({ approved, kind: outcome.kind, doctor: doctorName, note: reason, language: patient.language_preference }),
+      severity: 'info',
+      is_read: false,
+      related_id: outcome.kind,
+      scheduled_time: FieldValue.serverTimestamp(),
+      sent_at: FieldValue.serverTimestamp(),
+    })
+  } catch (error) {
+    // The decision is saved; a failed notification must not undo it. The patient still sees it on the screen.
+    console.error('Review notification could not be sent:', error.message)
+  }
+  return { status: approved ? 'approved' : 'rejected' }
 }
 
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp']
@@ -249,4 +356,4 @@ async function predictRisk({ db, uid, callAi, now = new Date() }) {
   }
 }
 
-module.exports = { generateRecommendations, analyzeLabel, predictRisk, CRITICAL_MESSAGE, ALLERGIES_MESSAGE, containsAllergen }
+module.exports = { generateRecommendations, reviewSuggestion, analyzeLabel, predictRisk, CRITICAL_MESSAGE, ALLERGIES_MESSAGE, containsAllergen }

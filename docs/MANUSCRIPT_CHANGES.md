@@ -249,6 +249,15 @@ Unchanged in Capstone 2, so everything below is still open. Say once, above Tabl
   - Report a problem
   - risk prediction, milestones and challenges
 
+- [ ] **E9. Doctor review of AI suggestions (D67, panel revision 2026-12).** Update:
+  - The AI meal/exercise module description and use case: the patient requests, the server asks Gemini and filters allergens, a **verified doctor approves or rejects** (with a reason), and only then does the patient see the suggestions, marked "Reviewed by Dr. …".
+  - Add a doctor function "Review AI suggestions" (shared queue, no patient name shown, approve or reject with a reason).
+  - Data dictionary and ERD: the new `AI_Suggestion_Reviews` table and four new `AI_Suggestions` fields (copy them from `FIRESTORE_SCHEMA.md`).
+  - Test cases: (1) a requested suggestion shows "waiting for a doctor" and no items; (2) after approval the patient sees the items and the doctor's name; (3) a rejection without a reason is refused; (4) a rejected request shows the reason; (5) an unverified doctor cannot open the queue; (6) two doctors deciding at once: only the first counts.
+  - Scanner and AI Health Insights stay instant: say why (D67 part 1).
+
+- [ ] **E10. Subscription fee validation and the Free plan (panel revision 2026-12).** Add the section in `docs/SUBSCRIPTION_JUSTIFICATION.md` to the revenue model (Chapter on business/operational feasibility): price comparison with similar apps, the freemium research, what a non-subscriber keeps, and the willingness-to-pay check. **[TEAM]** Run the two survey questions at the end of that file with the respondents and put the result in.
+
 ---
 
 ## F. Front matter and housekeeping

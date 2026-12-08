@@ -4,7 +4,7 @@
 import { shortDay, translate, type Language, type MessageKey } from '@/i18n/translate';
 
 /** Same values as NotificationType in notification-service.ts (kept as plain strings so this file has no imports). */
-type Kind = 'glucose_alert' | 'booking_update' | 'message' | 'reminder' | 'announcement' | 'guardian_verification' | 'doctor_verification' | 'report_update' | 'wallet_update';
+type Kind = 'glucose_alert' | 'booking_update' | 'message' | 'reminder' | 'announcement' | 'guardian_verification' | 'doctor_verification' | 'report_update' | 'wallet_update' | 'ai_review';
 
 export type NotificationFilter = 'all' | 'appointments' | 'messages' | 'alerts';
 
@@ -20,7 +20,7 @@ export function matchesFilter(kind: Kind, filter: NotificationFilter) {
   if (filter === 'all') return true;
   if (filter === 'appointments') return kind === 'booking_update';
   if (filter === 'messages') return kind === 'message';
-  return kind === 'glucose_alert' || kind === 'guardian_verification' || kind === 'doctor_verification' || kind === 'wallet_update';
+  return kind === 'glucose_alert' || kind === 'guardian_verification' || kind === 'doctor_verification' || kind === 'wallet_update' || kind === 'ai_review';
 }
 
 const TITLES: Record<Kind, string> = {
@@ -33,6 +33,7 @@ const TITLES: Record<Kind, string> = {
   doctor_verification: 'Account verification',
   report_update: 'Reply to your report',
   wallet_update: 'Wallet',
+  ai_review: 'AI suggestions reviewed',
 };
 
 export function notificationTitle(kind: Kind, language: Language = 'English') {

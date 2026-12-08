@@ -7,7 +7,7 @@ import { translate, type Language } from '@/i18n/translate';
 
 export type NotificationType =
   | 'glucose_alert' | 'booking_update' | 'message' | 'reminder' | 'announcement' | 'guardian_verification' | 'doctor_verification'
-  | 'report_update'
+  | 'report_update' | 'ai_review'
   // The doctor's wallet went below ₱0 (hidden from Find a Doctor) or back to ₱0 or more (D47, D62). Written by the server.
   | 'wallet_update';
 
